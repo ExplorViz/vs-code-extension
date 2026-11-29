@@ -2,6 +2,8 @@ export type SamplingPeriod = 'disabled' | 'Day' | 'Week' | 'Month' | 'Year';
 
 export interface RepositoryConfigData {
     repoPath: string;
+    isGitRepo: boolean;
+    initializeGitRepo: boolean;
     branch: string;
     startCommit: string;
     endCommit: string;
@@ -57,6 +59,8 @@ export class FullAnalysisConfig {
         return new FullAnalysisConfig({
             repository: {
                 repoPath: typeof repo.repoPath === 'string' ? repo.repoPath : '',
+                isGitRepo: typeof repo.isGitRepo === 'boolean' ? repo.isGitRepo : false,
+                initializeGitRepo: Boolean(repo.initializeGitRepo),
                 branch: typeof repo.branch === 'string' && repo.branch.trim() ? repo.branch : 'use current branch',
                 startCommit: typeof repo.startCommit === 'string' ? repo.startCommit : '',
                 endCommit: typeof repo.endCommit === 'string' ? repo.endCommit : '',

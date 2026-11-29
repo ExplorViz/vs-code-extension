@@ -19,6 +19,7 @@ const execFileAsync = promisify(execFile);
 const DEFAULT_BRANCH_OPTION = 'use current branch';
 interface GitRepoInfo {
     repoPath: string;
+    isGitRepo: boolean;
     branches: string[];
 }
 
@@ -218,6 +219,7 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                 const msg = JSON.parse(raw.toString());
                 if (msg?.event === 'analysis_finished') {
                     this.setAnalysisRunning(false);
+                    void this.postGitRepositoryInfo();
 
                     const rawStatus = typeof msg.status === 'string' ? msg.status : 'unknown';
                     const normalizedStatus: AnalysisStatusBanner['status'] =
@@ -282,14 +284,20 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
     }
 
     private async loadGitRepositoryInfo(): Promise<GitRepoInfo> {
-        const cwd = this.getWorkspaceCandidatePath();
+        const cwd = this.getWorkspaceCandidatePath() ?? '';
         if (!cwd) {
-            return { repoPath: '', branches: [] };
+            return { repoPath: '', isGitRepo: false, branches: [] };
         }
 
         try {
             const { stdout: topLevelOut } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], { cwd });
             const repoPath = topLevelOut.trim();
+
+            const isExactWorkspaceRepo =
+                path.resolve(repoPath) === path.resolve(cwd);
+            if (!isExactWorkspaceRepo) {
+                return { repoPath: repoPath, isGitRepo: false, branches: [] };
+            }
 
             const { stdout: branchOut } = await execFileAsync(
                 'git',
@@ -306,9 +314,9 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                 .map((b) => b.trim())
                 .filter((b) => b.length > 0);
 
-            return { repoPath, branches };
+            return { repoPath: repoPath, isGitRepo: true, branches };
         } catch {
-            return { repoPath: '', branches: [] };
+            return { repoPath: cwd, isGitRepo: false, branches: [] };
         }
     }
 
@@ -345,6 +353,7 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         webview.postMessage({
             type: 'gitRepositoryInfo',
             repoPath: info.repoPath,
+            isGitRepo: info.isGitRepo,
             branches: info.branches
         });
     }
@@ -443,7 +452,7 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
     }
 
     private async updateAutoOpenSettings(
-        next: Partial<AutoOpenVisualizationSettings
+        next: Partial<AutoOpenVisualizationSettings>
     ): Promise<AutoOpenVisualizationSettings> {
         const current = this.getAutoOpenSettings();
         const updated: AutoOpenVisualizationSettings = {

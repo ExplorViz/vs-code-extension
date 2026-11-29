@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import shutil
 import sys
 import tempfile
 import traceback
@@ -13,7 +14,12 @@ from services.code_analyzer_client import (
     poll_analysis_until_done,
     send_bundle_to_code_analyzer,
 )
-from services.git_service import create_git_bundle
+from services.git_service import (
+    create_git_bundle,
+    ensure_initial_commit,
+    init_git_repository,
+    resolve_bundle_branch,
+)
 
 from routers.socket import connection_manager
 
@@ -22,6 +28,67 @@ router = APIRouter()
 
 # TODO: move to some config file later
 POLL_INTERVAL_SECONDS = float(os.getenv("EXPLORVIZ_STATUS_POLL_INTERVAL", "1.0"))
+
+DEFAULT_BUNDLE_IGNORE_PATTERNS = (
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    "dist",
+    "build",
+    "out",
+    "target",
+    ".next",
+    ".gradle",
+)
+
+
+async def _prepare_bundle_target(
+    config: FullAnalysisRequest, tmp_dir: Path
+) -> tuple[str, str | None]:
+    repo_cfg = config.repository
+    raw_path = (repo_cfg.repoPath or "").strip()
+    if not raw_path:
+        raise ValueError("Repository/workspace path (repoPath) is empty.")
+
+    target_dir = Path(raw_path).expanduser().resolve()
+    if not target_dir.exists() or not target_dir.is_dir():
+        raise FileNotFoundError(f"Directory does not exists: {target_dir}")
+
+    is_git_repo = bool(getattr(repo_cfg, "isGitRepo", False))
+    initialize_git_repo = bool(getattr(repo_cfg, "initializeGitRepo", False))
+    configured_branch = (repo_cfg.branch or "").strip()
+
+    if is_git_repo:
+        branch = await resolve_bundle_branch(target_dir, configured_branch)
+        return str(target_dir), branch
+
+    if initialize_git_repo:
+        await init_git_repository(target_dir)
+        print(f"[Analysis Daemon] Initialized {target_dir} as Git repository.")
+        await ensure_initial_commit(target_dir)
+        branch = await resolve_bundle_branch(target_dir, configured_branch)
+        return str(target_dir), branch
+
+    staged_dir = tmp_dir / "staged-workspace"
+    await asyncio.to_thread(
+        shutil.copytree,
+        target_dir,
+        staged_dir,
+        symlinks=True,
+        ignore=shutil.ignore_patterns(*DEFAULT_BUNDLE_IGNORE_PATTERNS),
+    )
+
+    if not initialize_git_repo:
+        await init_git_repository(staged_dir)
+
+    await ensure_initial_commit(staged_dir)
+
+    branch = await resolve_bundle_branch(staged_dir, configured_branch)
+    return str(staged_dir), branch
 
 
 async def run_full_analysis(config: FullAnalysisRequest):
@@ -36,9 +103,11 @@ async def run_full_analysis(config: FullAnalysisRequest):
     try:
         print("[Analysis Daemon] Starting full analysis on for landscape.")
 
+        bundle_repo_path, bundle_branch = await _prepare_bundle_target(config, tmp_dir)
+
         await create_git_bundle(
-            repo_path=config.repository.repoPath,
-            branch=config.repository.branch,
+            repo_path=bundle_repo_path,
+            branch=bundle_branch,
             bundle_path=bundle_path,
         )
 
@@ -50,6 +119,7 @@ async def run_full_analysis(config: FullAnalysisRequest):
                 client=client,
                 config=config,
                 bundle_path=bundle_path,
+                bundle_branch=bundle_branch,
             )
             print(
                 "[Analysis Daemon] Dispatched analysis job to Code Analyzer. Waiting for completion callback."
@@ -77,7 +147,7 @@ async def run_full_analysis(config: FullAnalysisRequest):
         if bundle_path.exists():
             bundle_path.unlink(missing_ok=True)
         if tmp_dir.exists:
-            tmp_dir.rmdir()
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
 
     event_payload = {
         "event": "analysis_finished",

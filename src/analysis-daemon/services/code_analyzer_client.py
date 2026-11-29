@@ -22,6 +22,7 @@ def _get_status_url(landscape_token: str) -> str:
 
 def build_multipart_form_data(
     config: FullAnalysisRequest,
+    bundle_branch: str | None,
     remote_url: str | None = None,
 ) -> dict[str, str]:
     repo = config.repository
@@ -31,7 +32,7 @@ def build_multipart_form_data(
     form_data: dict[str, str] = {
         "repoPath": repo.repoPath or "",
         "landscapeToken": analysis.landscapeToken or "mytokenvalue",
-        "branch": repo.branch or "",
+        "branch": bundle_branch or "",
         "includeInAnalysisExpressions": filters.inclusionSearchExpressions or "",
         "excludeFromAnalysisExpressions": filters.exclusionSearchExpression or "",
         "commitSamplingPeriod": filters.commitSamplingPeriod or "disabled",
@@ -78,9 +79,12 @@ async def send_bundle_to_code_analyzer(
     client: httpx.AsyncClient,
     config: FullAnalysisRequest,
     bundle_path: Path,
+    bundle_branch: str | None,
 ) -> None:
     remote_url = await get_git_remote_url(config.repository.repoPath)
-    form_data = build_multipart_form_data(config, remote_url=remote_url)
+    form_data = build_multipart_form_data(
+        config, remote_url=remote_url, bundle_branch=bundle_branch
+    )
 
     with bundle_path.open("rb") as bundle_file:
         files = [

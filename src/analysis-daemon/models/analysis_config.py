@@ -7,6 +7,8 @@ SamplingPeriod = Literal["disabled", "Day", "Week", "Month", "Year"]
 
 class RepositoryConfig(BaseModel):
     repoPath: str = ""
+    isGitRepo: bool = True
+    initializeGitRepo: bool = False
     branch: str = "use current branch"
     startCommit: str = ""
     endCommit: str = ""

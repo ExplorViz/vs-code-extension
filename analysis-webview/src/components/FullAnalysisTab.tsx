@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ApplicationEntry, FullAnalysisConfig, SamplingPeriod } from '../types';
+import { ApplicationEntry } from '../types';
+import { FullAnalysisConfig, SamplingPeriod } from '../../../src/models/fullAnalysisConfig';
 import { checkboxRowStyle, inputStyle, labelRowStyle } from '../styles';
 import { CollapsibleSection } from './CollapsibleSection';
 import { TooltipBadge } from './TooltipBadge';
-import { AnalysisStatusBanner } from '../../../src/AnalysisControlProvider';
+import { AnalysisStatusBanner } from '../../../src/models/types';
 import { AnalysisStatusBannerView } from './AnalysisStatusBannerView';
 
 interface FullAnalysisTabProps {
@@ -37,6 +38,8 @@ export function FullAnalysisTab({ isAnalysisRunning, analysisBanner, onDismissBa
 
     // Repository fields
     const [branch, setBranch] = useState('use current branch');
+    const [isGitRepo, setIsGitRepo] = useState<boolean>(true);
+    const [initializeGitRepo, setInitializeGitRepo] = useState<boolean>(false);
     const [startCommit, setStartCommit] = useState('');
     const [endCommit, setEndCommit] = useState('');
     const [commitCount, setCommitCount] = useState<string>('1');
@@ -66,12 +69,19 @@ export function FullAnalysisTab({ isAnalysisRunning, analysisBanner, onDismissBa
             const message = event.data;
             if (message?.type === 'gitRepositoryInfo') {
                 const nextRepoPath = typeof message.repoPath === 'string' ? message.repoPath : '';
+                const nextIsGitRepo =
+                    typeof message.isGitRepo === 'boolean' ? message.isGitRepo : false;
                 const nextBranches: string[] = Array.isArray(message.branches)
                     ? message.branches.filter((b: unknown): b is string => typeof b === 'string' && b.length > 0)
                     : [];
 
                 setRepoPath(nextRepoPath);
+                setIsGitRepo(nextIsGitRepo);
                 setAvailableBranches(nextBranches);
+
+                if (nextIsGitRepo) {
+                    setInitializeGitRepo(false);
+                }
 
                 setBranch((prevBranch) => {
                     if (prevBranch === DEFAULT_BRANCH_OPTION) {
@@ -113,6 +123,8 @@ export function FullAnalysisTab({ isAnalysisRunning, analysisBanner, onDismissBa
         const config: FullAnalysisConfig = {
             repository: {
                 repoPath,
+                isGitRepo,
+                initializeGitRepo: !isGitRepo && initializeGitRepo,
                 branch: branch.trim() || 'use current branch',
                 startCommit: startCommit.trim(),
                 endCommit: endCommit.trim(),
@@ -568,6 +580,43 @@ export function FullAnalysisTab({ isAnalysisRunning, analysisBanner, onDismissBa
             </CollapsibleSection>
 
             <div className="analysis-trigger-group">
+                {!isGitRepo && (
+                    <div
+                        style={{
+                            marginTop: '6px',
+                            marginBottom: '8px',
+                            padding: '8px',
+                            borderRadius: '3px',
+                            border: '1px solid var(--vscode-editorWarning-border, rgba(204, 167, 0, 0.5))',
+                            background: 'rgba(204, 167, 0, 0.1)',
+                            fontSize: '12px',
+                        }}
+                    >
+                        <div style={{ fontWeight: 600, marginBottom: '4px' }}>
+                            Current workspace is not a Git repository
+                        </div>
+                        {repoPath && (
+                            <div
+                                style={{
+                                    color: 'var(--vscode-descriptionForeground)',
+                                    marginBottom: '6px',
+                                    wordBreak: 'break-all',
+                                }}
+                            >
+                                {repoPath}
+                            </div>
+                        )}
+                        <label style={{ ...checkboxRowStyle, marginBottom: 0 }}>
+                            <input
+                                type="checkbox"
+                                checked={initializeGitRepo}
+                                onChange={(e) => setInitializeGitRepo(e.target.checked)}
+                            />
+                            <span>Initialize current workspace as Git repository</span>
+                        </label>
+                    </div>
+                )}
+
                 <button
                     type="button"
                     disabled={isAnalysisRunning}
