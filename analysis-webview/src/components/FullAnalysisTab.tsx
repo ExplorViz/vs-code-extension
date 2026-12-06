@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ApplicationEntry } from '../types';
+import { ApplicationEntry } from '../../../src/models/types';
 import { FullAnalysisConfig, SamplingPeriod } from '../../../src/models/fullAnalysisConfig';
 import { checkboxRowStyle, inputStyle, labelRowStyle } from '../styles';
 import { CollapsibleSection } from './CollapsibleSection';

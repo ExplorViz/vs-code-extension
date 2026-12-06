@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ActiveTab } from './types';
 import { FullAnalysisTab } from './components/FullAnalysisTab';
 import { FullAnalysisConfig } from '../../src/models/fullAnalysisConfig';
 import type {
+    ActiveTab,
     AnalysisStatusBanner,
     AutoOpenVisualizationSettings,
     VisualizationOpenTarget,

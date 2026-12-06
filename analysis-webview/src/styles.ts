@@ -109,3 +109,37 @@ export const analysisStatusBannerDismissStyle: React.CSSProperties = {
     opacity: 0.9,
     flexShrink: 0
 };
+
+export const connectivityToggleContainerStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    marginTop: '12px',
+    marginBottom: '12px',
+    fontSize: '12px'
+};
+
+export const connectivityPillGroupStyle: React.CSSProperties = {
+    display: 'inline-flex',
+    padding: '2px',
+    borderRadius: '4px',
+    background: 'var(--vscode-input-background)',
+    border: '1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.35))'
+};
+
+export const getConnectivityOptionStyle = (active: boolean): React.CSSProperties => ({
+    padding: '3px 10px',
+    borderRadius: '3px',
+    border: 'none',
+    fontSize: '11px',
+    fontWeight: active ? 600 : 400,
+    cursor: 'pointer',
+    background: active
+        ? 'var(--vscode-button-background)'
+        : 'transparent',
+    color: active
+        ? 'var(--vscode-button-foreground)'
+        : 'var(--vscode-foreground)',
+    transition: 'background-color 0.12s ease, color 0.12s ease'
+});

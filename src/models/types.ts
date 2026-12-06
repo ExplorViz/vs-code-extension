@@ -60,3 +60,13 @@ export type AnalysisStatusBanner = {
     landscapeToken: string;
     error?: string;
 };
+
+export type ConnectivityMode = 'online' | 'offline';
+
+export type ActiveTab = 'full' | 'lightweight';
+
+export interface ApplicationEntry {
+    id: string;
+    name: string;
+    root: string;
+}
