@@ -3,5 +3,6 @@ dist
 out/
 .vscode-test/
 *.vsix
+.build-cache
 
 /example-programs-for-debugging/*/.vscode/

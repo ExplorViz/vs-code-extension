@@ -1,0 +1,9 @@
+# Ignore everything
+/**
+
+# Allow directories
+!/**/
+
+# Allow .gitkeep files
+!**/.gitkeep
+!**/.gitignore

@@ -8,11 +8,12 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import {
     affectsDaemonServiceUrls,
+    AnalysisStatusBanner,
+    AutoOpenVisualizationSettings,
+    ConnectivityMode,
     DaemonServiceUrls,
     readDaemonServiceUrls,
-    AnalysisStatusBanner,
-    VisualizationOpenTarget,
-    AutoOpenVisualizationSettings
+    VisualizationOpenTarget
 } from './models/types';
 
 const execFileAsync = promisify(execFile);
@@ -26,6 +27,11 @@ interface GitRepoInfo {
 const AUTO_OPEN_ENABLED_KEY = 'explorviz.autoOpenVisualization.enabled';
 const AUTO_OPEN_TARGET_KEY = 'explorviz.autoOpenVisualization.target';
 
+const CONNECTIVITY_MODE_KEY = 'explorviz.connectivityMode';
+const OFFLINE_JAR_DIR = ['resources', 'code-analyzer'];
+const OFFLINE_JAR_FILENAME = 'code-analyzer.jar';
+const EXPORT_TARGET_PATH_KEY = 'explorviz.offlineAnalysisExportTargetPath';
+
 export class AnalysisControlProvider implements vscode.WebviewViewProvider {
     public static readonly viewType = 'explorviz.analysisControlView';
 
@@ -34,6 +40,7 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
     private currentView: vscode.WebviewView | undefined;
 
     private isAnalysisRunning = false;
+    private connectivityMode: ConnectivityMode = 'online';
 
     constructor(private readonly context: vscode.ExtensionContext) {
         this.statusBarItem = vscode.window.createStatusBarItem(
@@ -76,6 +83,12 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
             }
         });
 
+        const storedExportPath = this.context.globalState.get<string>(EXPORT_TARGET_PATH_KEY, '');
+        webviewView.webview.postMessage({
+            type: 'exportTargetPathChanged',
+            exportTargetPath: storedExportPath,
+        });
+
         webviewView.onDidDispose(() => {
             configSub.dispose();
             visibilitySub.dispose();
@@ -112,11 +125,33 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                     type: 'autoOpenSettingsChanged',
                     settings: this.getAutoOpenSettings(),
                 });
+                webviewView.webview.postMessage({
+                    type: 'connectivityModeChanged',
+                    mode: this.connectivityMode
+                });
                 await this.postGitRepositoryInfo(webviewView.webview);
+            }
+
+            if (data.type === 'updateConnectivityMode') {
+                const nextMode: ConnectivityMode = data.mode === 'offline' ? 'offline' : 'online';
+                await this.updateConnectivityMode(nextMode);
+            }
+
+            if (data.type === 'updateExportTargetPath') {
+                const nextPath = typeof data.exportTargetPath === 'string' ? data.exportTargetPath : '';
+                await this.context.globalState.update(EXPORT_TARGET_PATH_KEY, nextPath);
+                this.currentView?.webview.postMessage({
+                    type: 'exportTargetPathChanged',
+                    exportTargetPath: nextPath,
+                });
             }
 
             if (data.type === 'startFullAnalysis') {
                 const config = FullAnalysisConfig.fromUnknown(data.config);
+                const exportTargetPath =
+                    typeof data.exportTargetPath === 'string'
+                        ? data.exportTargetPath.trim()
+                        : (this.context.globalState.get<string>(EXPORT_TARGET_PATH_KEY, '') ?? '').trim();
 
                 if (!config.repository.branch || config.repository.branch === DEFAULT_BRANCH_OPTION) {
                     const activeBranch = await this.resolveCurrentBranch(config.repository.repoPath);
@@ -125,7 +160,16 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                     }
                 }
 
-                this.sendStartFullAnalysisToDaemon(config);
+                const mode: ConnectivityMode =
+                    data.connectivityMode === 'offline' || data.connectivityMode === 'online'
+                        ? data.connectivityMode
+                        : this.connectivityMode;
+
+                if (mode === 'offline') {
+                    await this.executeOfflineFullAnalysis(config, exportTargetPath);
+                } else {
+                    this.sendStartFullAnalysisToDaemon(config);
+                }
             }
 
             if (data.type === 'updateAutoOpenSettings') {
@@ -469,5 +513,124 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         });
 
         return updated;
+    }
+
+    private getConnectivityMode(): ConnectivityMode {
+        const stored = this.context.globalState.get<string>(CONNECTIVITY_MODE_KEY, 'online');
+        return stored === 'offline' ? 'offline' : 'online';
+    }
+
+    private async updateConnectivityMode(mode: ConnectivityMode): Promise<void> {
+        this.connectivityMode = mode;
+        await this.context.globalState.update(CONNECTIVITY_MODE_KEY, mode);
+        this.currentView?.webview.postMessage({
+            type: 'connectivityModeChanged',
+            mode: this.connectivityMode,
+        });
+    }
+
+    /**
+     * Resolves path to code-analyzer jar for
+     * dev mode (Extension Development Host) and VSIX-installed.
+     */
+    private resolveOfflineJarPath(): string {
+        const isDevMode = this.context.extensionMode === vscode.ExtensionMode.Development;
+        const candidatePath = path.join(
+            this.context.extensionPath,
+            ...OFFLINE_JAR_DIR,
+            OFFLINE_JAR_FILENAME
+        );
+
+        if (isDevMode && !fs.existsSync(candidatePath)) {
+            throw new Error(
+                `Code Analyzer JAR not found in dev mode at: ${candidatePath}. ` +
+                `Build the JAR and place it in ${path.join(...OFFLINE_JAR_DIR)} before running full analysis in offline mode.`
+            );
+        }
+
+        if (!fs.existsSync(candidatePath)) {
+            throw new Error(`Code Analyzer JAR not found at : ${candidatePath}`);
+        }
+
+        return candidatePath;
+    }
+
+    private async executeOfflineFullAnalysis(config: FullAnalysisConfig, exportTargetPath: string): Promise<void> {
+        if (this.isAnalysisRunning) {
+            return;
+        }
+
+        let jarPath: string;
+        try {
+            jarPath = this.resolveOfflineJarPath();
+        } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            void vscode.window.showErrorMessage(message);
+            return;
+        }
+
+        this.setAnalysisRunning(true);
+        this.currentView?.webview.postMessage({ type: 'clearAnalysisBanner' });
+
+        try {
+            await this.runCodeAnalyzerJar(jarPath, config, exportTargetPath);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            void vscode.window.showErrorMessage(`Offline analysis failed: ${message}`);
+        } finally {
+            this.setAnalysisRunning(false);
+        }
+    }
+
+    private async runCodeAnalyzerJar(
+        jarPath: string,
+        config: FullAnalysisConfig,
+        exportTargetPath: string
+    ): Promise<void> {
+        const resolvedExportTargetPath =
+            exportTargetPath.trim() ||
+            this.getWorkspaceCandidatePath() ||
+            '/tmp/explorviz-json-export';
+
+        await fs.promises.mkdir(resolvedExportTargetPath, { recursive: true });
+
+        const samplingPeriod =
+            config.filters.commitSamplingPeriod && config.filters.commitSamplingPeriod !== 'disabled'
+                ? config.filters.commitSamplingPeriod
+                : '';
+
+        const args: string[] = [
+            '-Dexplorviz.gitanalysis.run-mode=non-interactive',
+            `-Dexplorviz.gitanalysis.local.storage-path=${config.repository.repoPath}`,
+            '-Dexplorviz.gitanalysis.remote.storage-path=/tmp/explorviz-repo-cache',
+            `-Dexplorviz.gitanalysis.branch=${config.repository.branch}`,
+            '-Dexplorviz.gitanalysis.fetch-remote-data=false',
+            '-Dexplorviz.gitanalysis.send-to-remote=false',
+            `-Dexplorviz.gitanalysis.include-in-analysis-expressions=${config.filters.inclusionSearchExpressions}`,
+            `-Dexplorviz.gitanalysis.exclude-from-analysis-expressions=${config.filters.exclusionSearchExpression}`,
+            `-Dexplorviz.gitanalysis.start-commit-sha1=${config.repository.startCommit}`,
+            `-Dexplorviz.gitanalysis.end-commit-sha1=${config.repository.endCommit}`,
+            `-Dexplorviz.gitanalysis.commit-analysis-limit=${config.repository.commitCount ?? ''}`,
+            `-Dexplorviz.gitanalysis.commit-sampling-interval=${config.filters.commitSamplingInterval ?? ''}`,
+            `-Dexplorviz.gitanalysis.commit-sampling-period=${samplingPeriod}`,
+            `-Dexplorviz.gitanalysis.first-parent-commits-only=${String(config.repository.firstParentCommitsOnly)}`,
+            `-Dexplorviz.gitanalysis.skip-commits-without-relevant-file-changes=${String(config.repository.skipCommitsWithoutRelevantChanges)}`,
+            `-Dexplorviz.gitanalysis.include-data-structures=${String(config.analysisConfiguration.includeDataStructures)}`,
+            `-Dexplorviz.gitanalysis.export-target-path=${resolvedExportTargetPath}`,
+            '-jar',
+            jarPath,
+        ];
+
+        const { stdout, stderr } = await execFileAsync('java', args, {
+            cwd: path.dirname(jarPath),
+            maxBuffer: 10 * 1024 * 1024,
+        });
+
+        if (stdout) {
+            console.log('[ExplorViz Code Analyzer]', stdout);
+        }
+        if (stderr) {
+            console.warn('[ExplorViz Code Analyzer stderr]', stderr);
+        }
     }
 }
