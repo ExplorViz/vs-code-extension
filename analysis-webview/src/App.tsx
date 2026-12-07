@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { FullAnalysisTab } from './components/FullAnalysisTab';
 import { FullAnalysisConfig } from '../../src/models/fullAnalysisConfig';
-import { connectivityPillGroupStyle, connectivityToggleContainerStyle, getConnectivityOptionStyle } from './styles';
+import {
+    connectivityPillGroupStyle,
+    connectivityToggleContainerStyle,
+    getConnectivityOptionStyle
+} from './styles';
 import type {
     ActiveTab,
     AnalysisStatusBanner,
@@ -9,8 +13,16 @@ import type {
     ConnectivityMode,
     VisualizationOpenTarget,
 } from '../../src/models/types';
+import {
+    EXT_TO_WV_MSG_TYPES,
+    ExtensionToWebviewMessage,
+    WV_TO_EXT_MSG_TYPES,
+    WebviewToExtensionMessage,
+} from '../../src/models/webviewMessages';
 
-declare const acquireVsCodeApi: () => { postMessage: (msg: any) => void };
+declare const acquireVsCodeApi: () => {
+    postMessage: (msg: WebviewToExtensionMessage) => void
+};
 const vscode = acquireVsCodeApi();
 
 export default function App() {
@@ -24,36 +36,59 @@ export default function App() {
 
     useEffect(() => {
         const handleMessage = (event: MessageEvent) => {
-            const message = event.data;
-            if (!message || typeof message !== 'object') {
+            const rawMessage = event.data;
+            if (!rawMessage || typeof rawMessage !== 'object') {
                 return;
             }
 
-            if (message?.type === 'analysisStateChanged') {
-                setIsAnalysisRunning(Boolean(message.isRunning));
-            } else if (message.type === 'fullAnalysisFinished' && message.banner) {
-                setAnalysisBanner(message.banner as AnalysisStatusBanner);
-            } else if (message.type === 'clearAnalysisBanner') {
-                setAnalysisBanner(null);
-            } else if (message.type === 'autoOpenSettingsChanged' && message.settings) {
-                const settings = message.settings as AutoOpenVisualizationSettings;
-                setAutoOpenEnabled(Boolean(settings.enabled));
-                setAutoOpenTarget(settings.target === 'vscode' ? 'vscode' : 'browser');
-            } else if (
-                message.type === 'connectivityModeChanged' &&
-                (message.node === 'online' || message.mode === 'offline')
-            ) {
-                setConnectivityMode(message.mode);
-            } else if (
-                message.type === 'exportTargetPathChanged'
-                && typeof message.exportTargetPath === 'string'
-            ) {
-                setExportTargetPath(message.exportTargetPath);
+            const message = rawMessage as Partial<ExtensionToWebviewMessage>;
+            if (typeof message.type !== 'string') {
+                return;
+            }
+
+            switch (message.type) {
+                case EXT_TO_WV_MSG_TYPES.ANALYSIS_STATE_CHANGED:
+                    setIsAnalysisRunning(Boolean(message.isRunning));
+                    break;
+
+                case EXT_TO_WV_MSG_TYPES.FULL_ANALYSIS_FINISHED:
+                    if (message.banner) {
+                        setAnalysisBanner(message.banner);
+                    }
+                    break;
+
+                case EXT_TO_WV_MSG_TYPES.CLEAR_ANALYSIS_BANNER:
+                    setAnalysisBanner(null);
+                    break;
+
+                case EXT_TO_WV_MSG_TYPES.AUTO_OPEN_SETTINGS_CHANGED:
+                    if (message.settings) {
+                        const settings: AutoOpenVisualizationSettings = message.settings;
+                        setAutoOpenEnabled(Boolean(settings.enabled));
+                        setAutoOpenTarget(settings.target === 'vscode' ? 'vscode' : 'browser');
+                    }
+                    break;
+
+                case EXT_TO_WV_MSG_TYPES.CONNECTIVITY_MODE_CHANGED:
+                    if (message.mode === 'online' || message.mode === 'offline') {
+                        setConnectivityMode(message.mode);
+                    }
+                    break;
+
+                case EXT_TO_WV_MSG_TYPES.EXPORT_TARGET_PATH_CHANGED:
+                    if (typeof message.exportTargetPath === 'string') {
+                        setExportTargetPath(message.exportTargetPath);
+                    }
+                    break;
+
+                case EXT_TO_WV_MSG_TYPES.GIT_REPOSITORY_INFO:
+                    // Handled by FUllAnalysisTab
+                    break;
             }
         };
 
         window.addEventListener('message', handleMessage);
-        vscode.postMessage({ type: 'webviewReady' });
+        vscode.postMessage({ type: WV_TO_EXT_MSG_TYPES.WEBVIEW_READY });
 
         return () => window.removeEventListener('message', handleMessage);
     }, []);
@@ -64,7 +99,7 @@ export default function App() {
         }
         setConnectivityMode(mode);
         vscode.postMessage({
-            type: 'updateConnectivityMode',
+            type: WV_TO_EXT_MSG_TYPES.UPDATE_CONNECTIVITY_MODE,
             mode,
         });
     };
@@ -74,7 +109,7 @@ export default function App() {
         setAutoOpenEnabled(checked);
 
         vscode.postMessage({
-            type: 'updateAutoOpenSettings',
+            type: WV_TO_EXT_MSG_TYPES.UPDATE_AUTO_OPEN_SETTINGS,
             enabled: checked,
             target: autoOpenTarget,
         });
@@ -86,7 +121,7 @@ export default function App() {
         setAutoOpenTarget(nextTarget);
 
         vscode.postMessage({
-            type: 'updateAutoOpenSettings',
+            type: WV_TO_EXT_MSG_TYPES.UPDATE_AUTO_OPEN_SETTINGS,
             enabled: autoOpenEnabled,
             target: nextTarget,
         });
@@ -96,14 +131,14 @@ export default function App() {
         const nextPath = e.target.value;
         setExportTargetPath(nextPath);
         vscode.postMessage({
-            type: 'updateExportTargetPath',
+            type: WV_TO_EXT_MSG_TYPES.UPDATE_EXPORT_TARGET_PATH,
             exportTargetPath: nextPath,
         });
     };
 
     const handleStartAnalysis = (config: FullAnalysisConfig) => {
         vscode.postMessage({
-            type: 'startFullAnalysis',
+            type: WV_TO_EXT_MSG_TYPES.START_FULL_ANALYSIS,
             connectivityMode,
             exportTargetPath: exportTargetPath.trim(),
             config

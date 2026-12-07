@@ -11,6 +11,12 @@ import {
     AutoOpenVisualizationSettings,
     ConnectivityMode,
 } from './models/types';
+import {
+    EXT_TO_WV_MSG_TYPES,
+    ExtensionToWebviewMessage,
+    WV_TO_EXT_MSG_TYPES,
+    WebviewToExtensionMessage,
+} from './models/webviewMessages';
 import { OfflineAnalysisRunner } from './analysis/offlineAnalysisRunner';
 import { VisualizationLauncher } from './analysis/visualizationLauncher';
 
@@ -70,14 +76,20 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         const visibilitySub = webviewView.onDidChangeVisibility(() => {
             if (webviewView.visible) {
                 void this.postGitRepositoryInfo(webviewView.webview);
-                webviewView.webview.postMessage({
-                    type: 'analysisStateChanged',
-                    isRunning: this.isAnalysisRunning,
-                });
-                webviewView.webview.postMessage({
-                    type: 'autoOpenSettingsChanged',
-                    settings: this.preferences.getAutoOpenSettings(),
-                });
+                this.postToWebview(
+                    {
+                        type: EXT_TO_WV_MSG_TYPES.ANALYSIS_STATE_CHANGED,
+                        isRunning: this.isAnalysisRunning,
+                    },
+                    webviewView.webview
+                );
+                this.postToWebview(
+                    {
+                        type: EXT_TO_WV_MSG_TYPES.AUTO_OPEN_SETTINGS_CHANGED,
+                        settings: this.preferences.getAutoOpenSettings(),
+                    },
+                    webviewView.webview
+                );
             }
         });
 
@@ -91,10 +103,13 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
             }
         });
 
-        webviewView.webview.postMessage({
-            type: 'exportTargetPathChanged',
-            exportTargetPath: this.preferences.getExportTargetPath(),
-        });
+        this.postToWebview(
+            {
+                type: EXT_TO_WV_MSG_TYPES.EXPORT_TARGET_PATH_CHANGED,
+                exportTargetPath: this.preferences.getExportTargetPath(),
+            },
+            webviewView.webview
+        );
 
         webviewView.onDidDispose(() => {
             configSub.dispose();
@@ -125,71 +140,115 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         });
     }
 
-    private async handleWebviewMessage(webview: vscode.Webview, data: any): Promise<void> {
-        if (data.type === 'webviewReady') {
-            webview.postMessage({
-                type: 'analysisStateChanged',
-                isRunning: this.isAnalysisRunning,
-            });
-            webview.postMessage({
-                type: 'autoOpenSettingsChanged',
-                settings: this.preferences.getAutoOpenSettings(),
-            });
-            webview.postMessage({
-                type: 'connectivityModeChanged',
-                mode: this.connectivityMode,
-            });
-            await this.postGitRepositoryInfo(webview);
+    private postToWebview(
+        message: ExtensionToWebviewMessage,
+        targetWebview?: vscode.Webview
+    ): void {
+        const webview = targetWebview ?? this.currentView?.webview;
+        if (!webview) {
+            return;
+        }
+        void webview.postMessage(message);
+    }
+
+    private async handleWebviewMessage(
+        webview: vscode.Webview,
+        rawMessage: unknown
+    ): Promise<void> {
+        if (!rawMessage || typeof rawMessage !== 'object') {
             return;
         }
 
-        if (data.type === 'updateConnectivityMode') {
-            const nextMode: ConnectivityMode = data.mode === 'offline' ? 'offline' : 'online';
-            this.connectivityMode = await this.preferences.updateConnectivityMode(nextMode);
-            this.currentView?.webview.postMessage({
-                type: 'connectivityModeChanged',
-                mode: this.connectivityMode,
-            });
+        const message = rawMessage as Partial<WebviewToExtensionMessage>;
+        if (typeof message.type !== 'string') {
             return;
         }
 
-        if (data.type === 'updateExportTargetPath') {
-            const rawPath = typeof data.exportTargetPath === 'string' ? data.exportTargetPath : '';
-            const nextPath = await this.preferences.updateExportTargetPath(rawPath);
-            this.currentView?.webview.postMessage({
-                type: 'exportTargetPathChanged',
-                exportTargetPath: nextPath,
-            });
-            return;
-        }
+        switch (message.type) {
+            case WV_TO_EXT_MSG_TYPES.WEBVIEW_READY: {
+                this.postToWebview(
+                    {
+                        type: EXT_TO_WV_MSG_TYPES.ANALYSIS_STATE_CHANGED,
+                        isRunning: this.isAnalysisRunning,
+                    },
+                    webview
+                );
+                this.postToWebview(
+                    {
+                        type: EXT_TO_WV_MSG_TYPES.AUTO_OPEN_SETTINGS_CHANGED,
+                        settings: this.preferences.getAutoOpenSettings(),
+                    },
+                    webview
+                );
+                this.postToWebview(
+                    {
+                        type: EXT_TO_WV_MSG_TYPES.CONNECTIVITY_MODE_CHANGED,
+                        mode: this.connectivityMode,
+                    },
+                    webview
+                );
+                await this.postGitRepositoryInfo(webview);
+                return;
+            }
 
-        if (data.type === 'startFullAnalysis') {
-            await this.handleStartFullAnalysis(data);
-            return;
-        }
-
-        if (data.type === 'updateAutoOpenSettings') {
-            const updated: AutoOpenVisualizationSettings =
-                await this.preferences.updateAutoOpenSettings({
-                    enabled: typeof data.enabled === 'boolean' ? data.enabled : undefined,
-                    target:
-                        data.target === 'vscode' || data.target === 'browser'
-                            ? data.target
-                            : undefined,
+            case WV_TO_EXT_MSG_TYPES.UPDATE_CONNECTIVITY_MODE: {
+                const nextMode: ConnectivityMode =
+                    message.mode === 'offline' ? 'offline' : 'online';
+                this.connectivityMode = await this.preferences.updateConnectivityMode(nextMode);
+                this.postToWebview({
+                    type: EXT_TO_WV_MSG_TYPES.CONNECTIVITY_MODE_CHANGED,
+                    mode: this.connectivityMode,
                 });
+                return;
+            }
 
-            this.currentView?.webview.postMessage({
-                type: 'autoOpenSettingsChanged',
-                settings: updated,
-            });
+            case WV_TO_EXT_MSG_TYPES.UPDATE_EXPORT_TARGET_PATH: {
+                const rawPath =
+                    typeof message.exportTargetPath === 'string' ? message.exportTargetPath : '';
+                const nextPath = await this.preferences.updateExportTargetPath(rawPath);
+                this.postToWebview({
+                    type: EXT_TO_WV_MSG_TYPES.EXPORT_TARGET_PATH_CHANGED,
+                    exportTargetPath: nextPath,
+                });
+                return;
+            }
+
+            case WV_TO_EXT_MSG_TYPES.START_FULL_ANALYSIS: {
+                await this.handleStartFullAnalysis(message);
+                return;
+            }
+
+            case WV_TO_EXT_MSG_TYPES.UPDATE_AUTO_OPEN_SETTINGS: {
+                const updated: AutoOpenVisualizationSettings =
+                    await this.preferences.updateAutoOpenSettings({
+                        enabled: typeof message.enabled === 'boolean' ? message.enabled : undefined,
+                        target:
+                            message.target === 'vscode' || message.target === 'browser'
+                                ? message.target
+                                : undefined,
+                    });
+
+                this.postToWebview({
+                    type: EXT_TO_WV_MSG_TYPES.AUTO_OPEN_SETTINGS_CHANGED,
+                    settings: updated,
+                });
+                return;
+            }
         }
     }
 
-    private async handleStartFullAnalysis(data: any): Promise<void> {
-        const config = FullAnalysisConfig.fromUnknown(data.config);
+    private async handleStartFullAnalysis(
+        message: Partial<
+            Extract<
+                WebviewToExtensionMessage,
+                { type: typeof WV_TO_EXT_MSG_TYPES.START_FULL_ANALYSIS }
+            >
+        >
+    ): Promise<void> {
+        const config = FullAnalysisConfig.fromUnknown(message.config);
         const exportTargetPath =
-            typeof data.exportTargetPath === 'string'
-                ? data.exportTargetPath.trim()
+            typeof message.exportTargetPath === 'string'
+                ? message.exportTargetPath.trim()
                 : this.preferences.getExportTargetPath().trim();
 
         if (!config.repository.branch || config.repository.branch === DEFAULT_BRANCH_OPTION) {
@@ -200,8 +259,8 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         }
 
         const mode: ConnectivityMode =
-            data.connectivityMode === 'offline' || data.connectivityMode === 'online'
-                ? data.connectivityMode
+            message.connectivityMode === 'offline' || message.connectivityMode === 'online'
+                ? message.connectivityMode
                 : this.connectivityMode;
 
         if (mode === 'offline') {
@@ -228,7 +287,9 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         }
 
         this.setAnalysisRunning(true);
-        this.currentView?.webview.postMessage({ type: 'clearAnalysisBanner' });
+        this.postToWebview({
+            type: EXT_TO_WV_MSG_TYPES.CLEAR_ANALYSIS_BANNER,
+        });
 
         try {
             await this.offlineRunner.run(config, exportTargetPath);
@@ -244,8 +305,8 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         this.setAnalysisRunning(false);
         void this.postGitRepositoryInfo();
 
-        this.currentView?.webview.postMessage({
-            type: 'fullAnalysisFinished',
+        this.postToWebview({
+            type: EXT_TO_WV_MSG_TYPES.FULL_ANALYSIS_FINISHED,
             banner,
         });
 
@@ -271,8 +332,8 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         } else {
             this.statusBarItem.hide();
         }
-        this.currentView?.webview.postMessage({
-            type: 'analysisStateChanged',
+        this.postToWebview({
+            type: EXT_TO_WV_MSG_TYPES.ANALYSIS_STATE_CHANGED,
             isRunning: this.isAnalysisRunning,
         });
     }
@@ -294,11 +355,14 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         }
 
         const info = await this.gitService.loadGitRepositoryInfo();
-        webview.postMessage({
-            type: 'gitRepositoryInfo',
-            repoPath: info.repoPath,
-            isGitRepo: info.isGitRepo,
-            branches: info.branches,
-        });
+        this.postToWebview(
+            {
+                type: EXT_TO_WV_MSG_TYPES.GIT_REPOSITORY_INFO,
+                repoPath: info.repoPath,
+                isGitRepo: info.isGitRepo,
+                branches: info.branches,
+            },
+            webview
+        );
     }
 }

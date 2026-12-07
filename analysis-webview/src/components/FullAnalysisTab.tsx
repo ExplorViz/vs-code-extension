@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { ApplicationEntry } from '../../../src/models/types';
+import { ApplicationEntry, AnalysisStatusBanner } from '../../../src/models/types';
 import { FullAnalysisConfig, SamplingPeriod } from '../../../src/models/fullAnalysisConfig';
+import {
+    EXT_TO_WV_MSG_TYPES,
+    ExtensionToWebviewMessage,
+} from '../../../src/models/webviewMessages';
 import { checkboxRowStyle, inputStyle, labelRowStyle } from '../styles';
 import { CollapsibleSection } from './CollapsibleSection';
 import { TooltipBadge } from './TooltipBadge';
-import { AnalysisStatusBanner } from '../../../src/models/types';
 import { AnalysisStatusBannerView } from './AnalysisStatusBannerView';
 
 interface FullAnalysisTabProps {
@@ -25,7 +28,12 @@ const parseOptionalInt = (value: string): number | null => {
     return Number.isNaN(parsed) ? null : parsed;
 };
 
-export function FullAnalysisTab({ isAnalysisRunning, analysisBanner, onDismissBanner, onStartAnalysis }: FullAnalysisTabProps) {
+export function FullAnalysisTab({
+    isAnalysisRunning,
+    analysisBanner,
+    onDismissBanner,
+    onStartAnalysis
+}: FullAnalysisTabProps) {
     const [openSections, setOpenSections] = useState({
         repository: false,
         filters: false,
@@ -66,30 +74,37 @@ export function FullAnalysisTab({ isAnalysisRunning, analysisBanner, onDismissBa
 
     useEffect(() => {
         const handleMessage = (event: MessageEvent) => {
-            const message = event.data;
-            if (message?.type === 'gitRepositoryInfo') {
-                const nextRepoPath = typeof message.repoPath === 'string' ? message.repoPath : '';
-                const nextIsGitRepo =
-                    typeof message.isGitRepo === 'boolean' ? message.isGitRepo : false;
-                const nextBranches: string[] = Array.isArray(message.branches)
-                    ? message.branches.filter((b: unknown): b is string => typeof b === 'string' && b.length > 0)
-                    : [];
-
-                setRepoPath(nextRepoPath);
-                setIsGitRepo(nextIsGitRepo);
-                setAvailableBranches(nextBranches);
-
-                if (nextIsGitRepo) {
-                    setInitializeGitRepo(false);
-                }
-
-                setBranch((prevBranch) => {
-                    if (prevBranch === DEFAULT_BRANCH_OPTION) {
-                        return DEFAULT_BRANCH_OPTION;
-                    }
-                    return nextBranches.includes(prevBranch) ? prevBranch : DEFAULT_BRANCH_OPTION;
-                });
+            const rawMessage = event.data;
+            if (!rawMessage || typeof rawMessage !== 'object') {
+                return;
             }
+
+            const message = rawMessage as Partial<ExtensionToWebviewMessage>;
+            if (message.type !== EXT_TO_WV_MSG_TYPES.GIT_REPOSITORY_INFO) {
+                return;
+            }
+
+            const nextRepoPath = typeof message.repoPath === 'string' ? message.repoPath : '';
+            const nextIsGitRepo =
+                typeof message.isGitRepo === 'boolean' ? message.isGitRepo : false;
+            const nextBranches: string[] = Array.isArray(message.branches)
+                ? message.branches.filter((b: unknown): b is string => typeof b === 'string' && b.length > 0)
+                : [];
+
+            setRepoPath(nextRepoPath);
+            setIsGitRepo(nextIsGitRepo);
+            setAvailableBranches(nextBranches);
+
+            if (nextIsGitRepo) {
+                setInitializeGitRepo(false);
+            }
+
+            setBranch((prevBranch) => {
+                if (prevBranch === DEFAULT_BRANCH_OPTION) {
+                    return DEFAULT_BRANCH_OPTION;
+                }
+                return nextBranches.includes(prevBranch) ? prevBranch : DEFAULT_BRANCH_OPTION;
+            });
         };
 
         window.addEventListener('message', handleMessage);
