@@ -79,6 +79,12 @@ export function registerDebugSessionListeners(
                 }
                 break;
 
+              case "tracingState":
+                // The debug adapter is the single source of truth for the recording state.
+                state.debug.isRecordingTracing = m?.body?.recording === true;
+                sessionViewProvider.refreshHTML();
+                break;
+
               case "stopped":
                 state.debug.isDebugSessionStopped = true;
                 state.debug.stoppedDebugSession = session;
