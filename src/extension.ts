@@ -12,6 +12,7 @@ import { getVariablesFromCurrentEditor } from "./debug/variableTokenScanner";
 import { registerTextEditorListeners } from "./text-editor/textEditorListeners";;
 import { recommendWorkspaceSettingsIfNeeded } from "./settings/recommendedWorkspaceSettings";
 import { registerDapLogger } from "./debug/dapLogger";
+import { registerTracingLaunchConfigurator } from "./debug/tracing/tracingLaunchConfigurator";
 
 export async function activate(context: vscode.ExtensionContext) {
   const config = loadExtensionConfig();
@@ -46,13 +47,15 @@ export async function activate(context: vscode.ExtensionContext) {
   registerDebugCodeLensProvider(context, state);
   registerDebugSessionListeners(context, state, sessionViewProvider);
   registerDapLogger(context);
+  const tracingLaunchConfigurator = registerTracingLaunchConfigurator(context);
   registerCommands(
     context,
     config,
     state,
     backendClient,
     sessionViewProvider,
-    git
+    git,
+    tracingLaunchConfigurator
   );
 
   backendClient.connect();

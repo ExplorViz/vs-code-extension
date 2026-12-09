@@ -2,18 +2,21 @@ import * as vscode from "vscode";
 import { ExtensionState } from "../state/extensionState";
 import { SessionViewProvider } from "../SessionViewProvider";
 import { dapRequest } from "../debug/dapRequest";
+import { TracingLaunchConfigurator } from "../debug/tracing/tracingLaunchConfigurator";
 
 export function registerDebugCommands(
   context: vscode.ExtensionContext,
   state: ExtensionState,
-  sessionViewProvider: SessionViewProvider
+  sessionViewProvider: SessionViewProvider,
+  tracingLaunchConfigurator: TracingLaunchConfigurator
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "explorviz-vscode-extension.startDebugging",
       async () => {
         try {
-          await vscode.commands.executeCommand("workbench.action.debug.start");
+          // Asks whether to record from launch, then starts the selected configuration.
+          await tracingLaunchConfigurator.startDebugging();
         } catch (error) {
           console.error("Failed to start a debug session:", error);
           void vscode.window.showErrorMessage(
@@ -43,19 +46,13 @@ export function registerDebugCommands(
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "explorviz-vscode-extension.startRecordingTracing",
-      async () => {
-        const session = vscode.debug.activeDebugSession;
-        if (!session || session.type !== "java") {
-          void vscode.window.showWarningMessage("No active Java debug session.");
-          return;
-        }
-        try {
-          await dapRequest(session, "startTracing", { debugRunId: state.debug.debugRunId });
-          state.debug.isRecordingTracing = true;
-        } catch (error) {
-          void vscode.window.showErrorMessage(`startTracing failed: ${String(error)}`);
-        }
-        sessionViewProvider.refreshHTML();
+      () => {
+        // Manual START during a running session comes with M6. The button is
+        // disabled; this message only appears if the command is run another way.
+        void vscode.window.showInformationMessage(
+          "Starting a recording during a debug session is not available yet. " +
+            "Start a new debug session with ExplorViz and choose to record from the start."
+        );
       }
     )
   );

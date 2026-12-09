@@ -178,7 +178,11 @@ export class SessionViewProvider implements vscode.WebviewViewProvider {
       return "<button id='explorviz-stop-recording-tracing-button'>Stop Recording Tracing</button>";
     }
 
-    return "<button id='explorviz-record-tracing-button'>Record Tracing</button>";
+    // Starting a recording during a running session comes with M6.
+    // Until then, recording can only be started from launch.
+    return "<button id='explorviz-record-tracing-button' disabled " +
+      "title='Not available yet. Start a new debug session with ExplorViz and choose to record from the start.'>" +
+      "Record Tracing</button>";
   }
 
   private renderDisconnectFromBackendButton() {

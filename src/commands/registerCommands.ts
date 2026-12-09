@@ -9,6 +9,7 @@ import { registerDebugCommands } from "./debugCommands";
 import { registerVariableCommands } from "./variableCommands";
 import { BackendClient } from "../backend/backendClient";
 import { registerSnapshotCommand } from "./snapshotCommand";
+import { TracingLaunchConfigurator } from "../debug/tracing/tracingLaunchConfigurator";
 
 export function registerCommands(
   context: vscode.ExtensionContext,
@@ -16,10 +17,11 @@ export function registerCommands(
   state: ExtensionState,
   backendClient: BackendClient,
   sessionViewProvider: SessionViewProvider,
-  git: API | undefined
+  git: API | undefined,
+  tracingLaunchConfigurator: TracingLaunchConfigurator
 ): void {
   registerBackendCommands(context, backendClient);
-  registerDebugCommands(context, state, sessionViewProvider);
+  registerDebugCommands(context, state, sessionViewProvider, tracingLaunchConfigurator);
 
   registerDebugRoomCommands(
     context,

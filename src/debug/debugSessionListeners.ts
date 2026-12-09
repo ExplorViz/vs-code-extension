@@ -12,10 +12,13 @@ export function registerDebugSessionListeners(
   sessionViewProvider: SessionViewProvider
 ): void {
   context.subscriptions.push(
-    vscode.debug.onDidStartDebugSession(() => {
+    vscode.debug.onDidStartDebugSession((session) => {
       console.debug("Started debug session");
       state.debug.isInDebugSession = true;
-      state.debug.debugRunId = crypto.randomUUID();
+      // Java launches get their debugRunId before launch (TracingLaunchConfigurator),
+      // so the extension and the debug adapter use the same id.
+      const debugRunId: unknown = session.configuration.debugRunId;
+      state.debug.debugRunId = typeof debugRunId === "string" ? debugRunId : crypto.randomUUID();
       state.debug.recommendedSettingsAtDebugStart =
         areRecommendedWorkspaceSettingsActive() ? "active" : "inactive";
       vscode.commands.executeCommand("setContext", "explorviz.showSaveCurrentStateForMarkedVariablesCommand", true);
