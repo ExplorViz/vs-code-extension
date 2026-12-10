@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { BasePackageDetectionResult, detectBasePackageFilters } from "./basePackageDetection";
-import { parseFilterList, validateFilterInput } from "./tracingFilters";
+import { findPackageNameWarning, parseFilterList, validateFilterInput } from "./tracingFilters";
 
 /**
  * Tracing settings for launch-time recording. The java-debug fork reads these
@@ -119,6 +119,7 @@ async function askForLaunchTracingSettings(
     { location: vscode.ProgressLocation.Window, title: "ExplorViz: detecting base packages" },
     () => detectBasePackagesSafely(folder, config)
   );
+  const knownPackageNames = new Set(detection.packageNames);
 
   const includeInput = await vscode.window.showInputBox({
     title: "ExplorViz tracing (1/2): classes to record",
@@ -126,7 +127,7 @@ async function askForLaunchTracingSettings(
     value: detection.filters.join(", "),
     placeHolder: "com.example.*, *Service",
     ignoreFocusOut: true,
-    validateInput: (value) => validateFilterInput(value, true),
+    validateInput: (value) => checkFilterInput(value, true, knownPackageNames),
   });
 
   if (includeInput === undefined) {
@@ -139,7 +140,7 @@ async function askForLaunchTracingSettings(
       "Comma-separated class or package patterns that are never recorded. Leave empty to skip nothing.",
     placeHolder: "com.example.config.*",
     ignoreFocusOut: true,
-    validateInput: (value) => validateFilterInput(value, false),
+    validateInput: (value) => checkFilterInput(value, false, knownPackageNames),
   });
 
   if (excludeInput === undefined) {
@@ -153,6 +154,28 @@ async function askForLaunchTracingSettings(
   };
 }
 
+/**
+ * Feedback for a filter input box: an error blocks Enter, a warning
+ * (e.g. "shop" instead of "shop.*") is only shown.
+ */
+function checkFilterInput(
+  value: string,
+  required: boolean,
+  knownPackageNames: ReadonlySet<string>
+): string | vscode.InputBoxValidationMessage | undefined {
+  const error = validateFilterInput(value, required);
+  if (error) {
+    return error;
+  }
+
+  const warning = findPackageNameWarning(value, knownPackageNames);
+  if (warning) {
+    return { message: warning, severity: vscode.InputBoxValidationSeverity.Warning };
+  }
+
+  return undefined;
+}
+
 async function detectBasePackagesSafely(
   folder: vscode.WorkspaceFolder | undefined,
   config: vscode.DebugConfiguration
@@ -164,7 +187,7 @@ async function detectBasePackagesSafely(
     });
   } catch (error) {
     console.error("ExplorViz could not detect the base packages:", error);
-    return { filters: [], hasUnnamedPackageClasses: false };
+    return { filters: [], hasUnnamedPackageClasses: false, packageNames: [] };
   }
 }
 

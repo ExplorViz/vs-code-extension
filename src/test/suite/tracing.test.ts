@@ -6,6 +6,7 @@ import {
   sourceFileOfClass,
 } from "../../debug/tracing/basePackages";
 import {
+  findPackageNameWarning,
   parseFilterList,
   validateFilterInput,
   validateFilterPattern,
@@ -33,6 +34,21 @@ suite("Tracing filters", () => {
     assert.notStrictEqual(validateFilterInput("", true), undefined);
     assert.strictEqual(validateFilterInput("", false), undefined);
     assert.strictEqual(validateFilterInput("shop.*", true), undefined);
+  });
+
+  test("warns when a package name is used without .*", () => {
+    const packages = new Set(["shop", "com.example.service"]);
+    assert.match(findPackageNameWarning("shop", packages) ?? "", /use shop\.\*/);
+    assert.notStrictEqual(findPackageNameWarning("Shop.*, com.example.service", packages), undefined);
+    // Unknown, but looks like a package: the last segment starts with a lowercase letter.
+    assert.notStrictEqual(findPackageNameWarning("org.library.util", new Set()), undefined);
+  });
+
+  test("does not warn for patterns and class names", () => {
+    const packages = new Set(["shop"]);
+    for (const input of ["shop.*", "shop.Shop", "*Service", "Main", "shop.Outer$Inner", "*", ""]) {
+      assert.strictEqual(findPackageNameWarning(input, packages), undefined, input);
+    }
   });
 });
 

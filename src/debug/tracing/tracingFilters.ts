@@ -81,3 +81,32 @@ export function validateFilterInput(
 
   return undefined;
 }
+
+/**
+ * Returns a warning if a pattern without "*" is probably meant as a package.
+ *
+ * A pattern without "*" matches one class with exactly this name, so "shop"
+ * does not match the classes in the package shop. The pattern is still valid
+ * (there may be a class with this name), so this is only a warning.
+ *
+ * A pattern is treated as a package name if it is one of the project's
+ * packages, or if its last segment starts with a lowercase letter
+ * (Java class names normally start with an uppercase letter).
+ */
+export function findPackageNameWarning(
+  input: string,
+  knownPackageNames: ReadonlySet<string>
+): string | undefined {
+  for (const filter of parseFilterList(input)) {
+    if (filter.includes("*") || validateFilterPattern(filter) !== undefined) {
+      continue;
+    }
+
+    const lastSegment = filter.substring(filter.lastIndexOf(".") + 1);
+    if (knownPackageNames.has(filter) || /^\p{Ll}/u.test(lastSegment)) {
+      return `"${filter}" only matches a class with exactly this name. To record the package, use ${filter}.*`;
+    }
+  }
+
+  return undefined;
+}

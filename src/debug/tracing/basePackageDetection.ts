@@ -16,6 +16,8 @@ export interface BasePackageDetectionResult {
   filters: string[];
   /** True if some application classes are in the unnamed (default) package. */
   hasUnnamedPackageClasses: boolean;
+  /** All package names found in the application sources, e.g. ["shop"]. */
+  packageNames: string[];
 }
 
 /** One entry of the Java extension's "java.project.listSourcePaths" result. */
@@ -84,6 +86,7 @@ export async function detectBasePackageFilters(
   return {
     filters: computeBasePackageFilters(packageNames),
     hasUnnamedPackageClasses,
+    packageNames: [...packageNames].sort(),
   };
 }
 
