@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { getCollectorEndpoint } from "../../config/extensionConfig";
 import { BasePackageDetectionResult, detectBasePackageFilters } from "./basePackageDetection";
 import { findPackageNameWarning, parseFilterList, validateFilterInput } from "./tracingFilters";
 
@@ -10,6 +11,10 @@ interface LaunchTracingSettings {
   recordTraceOnLaunch: boolean;
   classIncludeFilters: string[];
   classExcludeFilters: string[];
+  /** OpenTelemetry Collector address (OTLP/gRPC) for the recorded spans. */
+  otlpEndpoint?: string;
+  /** Application name in ExplorViz (resource attribute service.name). */
+  serviceName?: string;
 }
 
 interface RecordChoice extends vscode.QuickPickItem {
@@ -151,7 +156,22 @@ async function askForLaunchTracingSettings(
     recordTraceOnLaunch: true,
     classIncludeFilters: parseFilterList(includeInput),
     classExcludeFilters: parseFilterList(excludeInput),
+    otlpEndpoint: getCollectorEndpoint(),
+    serviceName: serviceNameFor(folder, config),
   };
+}
+
+/** The Java project name, else the workspace folder name, else the main class. */
+function serviceNameFor(
+  folder: vscode.WorkspaceFolder | undefined,
+  config: vscode.DebugConfiguration
+): string | undefined {
+  for (const candidate of [config.projectName, folder?.name, config.mainClass]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return undefined;
 }
 
 /**

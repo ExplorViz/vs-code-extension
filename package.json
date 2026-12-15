@@ -87,6 +87,11 @@
           "default": "/src/main/java",
           "description": "Specify if there is a src directory that wouldn't be included into the FQN"
         },
+        "explorviz.collectorEndpoint": {
+          "type": "string",
+          "default": "http://localhost:55678",
+          "description": "OTLP/gRPC address of the OpenTelemetry Collector that receives the recorded traces."
+        },
         "explorviz.defaultMode": {
           "type": "string",
           "default": "crossWindow",

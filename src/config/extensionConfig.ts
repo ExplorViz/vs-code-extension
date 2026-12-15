@@ -31,3 +31,17 @@ export function loadExtensionConfig(): ExtensionConfig {
     frontendHttp: envFrontendUrl ?? configuredFrontendUrl,
   };
 }
+
+const DEFAULT_COLLECTOR_ENDPOINT = "http://localhost:55678";
+
+/**
+ * OTLP/gRPC address of the OpenTelemetry Collector for recorded traces.
+ * Read at every launch, so a changed setting applies without a reload.
+ */
+export function getCollectorEndpoint(): string {
+  const endpoint = vscode.workspace
+    .getConfiguration("explorviz")
+    .get<string>("collectorEndpoint")
+    ?.trim();
+  return endpoint ? endpoint : DEFAULT_COLLECTOR_ENDPOINT;
+}
