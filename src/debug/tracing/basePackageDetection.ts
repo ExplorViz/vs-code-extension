@@ -96,6 +96,7 @@ interface SourceRoot {
   skipTestFiles: boolean;
 }
 
+// TODO: write tests to validate this function
 async function findApplicationSourceRoots(
   folder: vscode.WorkspaceFolder | undefined,
   target: LaunchTarget
@@ -106,6 +107,7 @@ async function findApplicationSourceRoots(
     // The Java extension is not ready or not installed: scan the workspace
     // folder and skip files in conventional test folders.
     const folders = folder ? [folder] : vscode.workspace.workspaceFolders ?? [];
+    // TODO: Is there a reason why target is not used here to filter folders?
     return folders.map((f) => ({ uri: f.uri, skipTestFiles: true }));
   }
 

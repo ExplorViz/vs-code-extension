@@ -1,3 +1,4 @@
+// TODO: write tests to validate this function
 /**
  * Pure helpers for finding the base packages of a Java project.
  * They do not use the VS Code API, so they can be tested without VS Code.
