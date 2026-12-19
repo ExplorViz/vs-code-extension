@@ -22,6 +22,7 @@ export const WV_TO_EXT_MSG_TYPES = {
     UPDATE_EXPORT_TARGET_PATH: 'updateExportTargetPath',
     START_FULL_ANALYSIS: 'startFullAnalysis',
     UPDATE_AUTO_OPEN_SETTINGS: 'updateAutoOpenSettings',
+    START_LIGHTWEIGHT_ANALYSIS: 'startLightweightAnalysis',
 } as const;
 
 export type ExtensionToWebviewMessage =
@@ -77,4 +78,7 @@ export type WebviewToExtensionMessage =
         type: typeof WV_TO_EXT_MSG_TYPES.UPDATE_AUTO_OPEN_SETTINGS;
         enabled?: boolean;
         target?: VisualizationOpenTarget;
+    }
+    | {
+        type: typeof WV_TO_EXT_MSG_TYPES.START_LIGHTWEIGHT_ANALYSIS
     };

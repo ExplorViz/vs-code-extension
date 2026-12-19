@@ -234,6 +234,11 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                 });
                 return;
             }
+
+            case WV_TO_EXT_MSG_TYPES.START_LIGHTWEIGHT_ANALYSIS: {
+                await this.handleStartLightweightAnalysis();
+                return;
+            }
         }
     }
 
@@ -323,6 +328,18 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                 }
             }
         }
+    }
+
+    private async handleStartLightweightAnalysis(): Promise<void> {
+        const workspaceUri = vscode.workspace.workspaceFolders?.[0]?.uri.toString();
+        if (!workspaceUri) {
+            void vscode.window.showWarningMessage(
+                'No workspace folder is currently open.'
+            );
+            return;
+        }
+
+        await this.daemonClient.sendStartLightweightAnalysisToDaemon(workspaceUri);
     }
 
     private setAnalysisRunning(running: boolean): void {

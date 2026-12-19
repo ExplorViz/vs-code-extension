@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks
-from models.analysis_config import FullAnalysisRequest
+from models.analysis_config import FullAnalysisRequest, LightweightAnalysisRequest
 from services.code_analyzer_client import (
     poll_analysis_until_done,
     send_bundle_to_code_analyzer,
@@ -20,6 +20,7 @@ from services.git_service import (
     init_git_repository,
     resolve_bundle_branch,
 )
+from services.landscape_builder_service import LandscapeBuilderService
 
 from routers.socket import connection_manager
 
@@ -160,10 +161,35 @@ async def run_full_analysis(config: FullAnalysisRequest):
     await connection_manager.broadcast(json.dumps(event_payload))
 
 
+async def run_lightweight_analysis(request: LightweightAnalysisRequest):
+    try:
+        service = LandscapeBuilderService()
+        landscape = await asyncio.to_thread(
+            service.build_from_workspace,
+            request.workspaceUri,
+        )
+        print(landscape.model_dump_json(by_alias=True, exclude_none=True, indent=2))
+    except Exception as exc:
+        print(
+            f"[Analysis Daemon] Lightweight analysis failed ({type(exc).__name__}): {exc!r}",
+            file=sys.stderr,
+        )
+        traceback.print_exc(file=sys.stderr)
+
+
 @router.post("/start-full-analysis")
 async def start_full_analysis(
     config: FullAnalysisRequest,
     background_tasks: BackgroundTasks,
 ):
     background_tasks.add_task(run_full_analysis, config)
+    return {"status": "accepted"}
+
+
+@router.post("/start-lightweight-analysis")
+async def start_lightweight_analysis(
+    request: LightweightAnalysisRequest,
+    background_tasks: BackgroundTasks,
+):
+    background_tasks.add_task(run_lightweight_analysis, request)
     return {"status": "accepted"}

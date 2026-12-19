@@ -44,3 +44,7 @@ class FullAnalysisRequest(BaseModel):
     repository: RepositoryConfig
     filters: FilterConfig
     analysisConfiguration: AnalysisSettingsConfig
+
+
+class LightweightAnalysisRequest(BaseModel):
+    workspaceUri: str

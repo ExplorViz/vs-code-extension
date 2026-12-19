@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FullAnalysisTab } from './components/FullAnalysisTab';
+import { LightweightAnalysisTab } from './components/LightweightAnalysisTab';
 import { FullAnalysisConfig } from '../../src/models/fullAnalysisConfig';
 import {
     connectivityPillGroupStyle,
@@ -136,12 +137,18 @@ export default function App() {
         });
     };
 
-    const handleStartAnalysis = (config: FullAnalysisConfig) => {
+    const handleStartFullAnalysis = (config: FullAnalysisConfig) => {
         vscode.postMessage({
             type: WV_TO_EXT_MSG_TYPES.START_FULL_ANALYSIS,
             connectivityMode,
             exportTargetPath: exportTargetPath.trim(),
             config
+        });
+    };
+
+    const handleStartLightweightAnalysis = () => {
+        vscode.postMessage({
+            type: WV_TO_EXT_MSG_TYPES.START_LIGHTWEIGHT_ANALYSIS,
         });
     };
 
@@ -319,13 +326,17 @@ export default function App() {
                     </button>
                 </div>
 
-                <div style={{ display: activeTab === 'lightweight' ? 'block' : 'none' }} role="tabpanel" />
+                <div style={{ display: activeTab === 'lightweight' ? 'block' : 'none' }}>
+                    <LightweightAnalysisTab
+                        onStartAnalysis={handleStartLightweightAnalysis}
+                    />
+                </div>
                 <div style={{ display: activeTab === 'full' ? 'block' : 'none' }}>
                     <FullAnalysisTab
                         isAnalysisRunning={isAnalysisRunning}
                         analysisBanner={analysisBanner}
                         onDismissBanner={handleDismissBanner}
-                        onStartAnalysis={handleStartAnalysis}
+                        onStartAnalysis={handleStartFullAnalysis}
                     />
                 </div>
             </div>
