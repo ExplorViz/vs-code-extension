@@ -128,50 +128,55 @@ export class DaemonClient implements vscode.Disposable {
         return true;
     }
 
-    public sendStartLightweightAnalysisToDaemon(workspaceUri: string): boolean {
+    public sendStartLightweightAnalysisToDaemon(workspaceUri: string): Promise<boolean> {
         const port = this.getPort();
         if (!port) {
             void vscode.window.showErrorMessage('ExplorViz Daemon is not running.');
-            return false;
+            return Promise.resolve(false);
         }
 
         const payload = JSON.stringify({ workspaceUri });
 
-        const req = http.request(
-            {
-                hostname: '127.0.0.1',
-                port,
-                path: '/start-lightweight-analysis',
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Content-Length': Buffer.byteLength(payload)
+        return new Promise<boolean>((resolve) => {
+            const req = http.request(
+                {
+                    hostname: '127.0.0.1',
+                    port,
+                    path: '/start-lightweight-analysis',
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Content-Length': Buffer.byteLength(payload),
+                    },
                 },
-            },
-            (res) => {
-                let body = '';
-                res.on('data', (chunk) => {
-                    body += chunk;
-                });
-                res.on('end', () => {
-                    if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-                        vscode.window.showErrorMessage(
-                            `Daemon rejected lightweight analysis (${res.statusCode}): ${body}`
-                        );
-                    }
-                });
-            }
-        );
-
-        req.on('error', (err) => {
-            vscode.window.showErrorMessage(
-                `Failed to send lightweight analysis request to daemon: ${err.message}`
+                (res) => {
+                    let body = '';
+                    res.on('data', (chunk) => {
+                        body += chunk;
+                    });
+                    res.on('end', () => {
+                        if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+                            resolve(true);
+                        } else {
+                            void vscode.window.showErrorMessage(
+                                `Daemon rejected lightweight analysis (${res.statusCode}): ${body}`
+                            );
+                            resolve(false);
+                        }
+                    });
+                }
             );
-        });
 
-        req.write(payload);
-        req.end();
-        return true;
+            req.on('error', (err) => {
+                void vscode.window.showErrorMessage(
+                    `Failed to send lightweight analysis request to daemon: ${err.message}`
+                );
+                resolve(false);
+            });
+
+            req.write(payload);
+            req.end();
+        });
     }
 
     public async syncServiceUrls(

@@ -339,7 +339,20 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
             return;
         }
 
-        await this.daemonClient.sendStartLightweightAnalysisToDaemon(workspaceUri);
+        const ok = await this.daemonClient.sendStartLightweightAnalysisToDaemon(workspaceUri);
+        if (!ok) {
+            return;
+        }
+
+        const port = this.daemonClient.getPort();
+        if (!port) {
+            return;
+        }
+
+        const targetUrl = this.launcher.buildLightweightAnalysisUrl(port);
+        if (targetUrl) {
+            await this.launcher.openUrlInExternalBrowser(targetUrl);
+        }
     }
 
     private setAnalysisRunning(running: boolean): void {

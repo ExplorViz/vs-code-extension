@@ -1,6 +1,8 @@
+import json
 import sys
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from models.landscape.models import FlatLandscape
 
 router = APIRouter()
 
@@ -56,3 +58,77 @@ async def analysis_websocket(websocket: WebSocket):
 
     except WebSocketDisconnect:
         connection_manager.disconnect(websocket)
+
+
+lightweight_connection_manager = ConnectionManager()
+_latest_lightweight_landscape: FlatLandscape | None = None
+
+
+def set_lightweight_landscape(landscape: FlatLandscape) -> None:
+    global _latest_lightweight_landscape
+    _latest_lightweight_landscape = landscape
+
+
+@router.websocket("/ws/lightweight")
+async def lightweight_websocket(websocket: WebSocket):
+    await lightweight_connection_manager.connect(websocket)
+
+    try:
+        while True:
+            raw_data = await websocket.receive_text()
+            try:
+                msg = json.loads(raw_data)
+            except json.JSONDecodeError:
+                await lightweight_connection_manager.send_personal_message(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": None,
+                            "error": {"code": -32700, "message": "Parse error"},
+                        }
+                    ),
+                    websocket,
+                )
+                continue
+
+            msg_id = msg.get("id")
+            method = msg.get("method")
+
+            if method == "landscape/getInitialFlat":
+                if _latest_lightweight_landscape is None:
+                    response = {
+                        "jsonrpc": "2.0",
+                        "id": msg_id,
+                        "error": {
+                            "code": -32000,
+                            "message": "No lightweight landscape has been built yet.",
+                        },
+                    }
+                else:
+                    response = {
+                        "jsonrpc": "2.0",
+                        "id": msg_id,
+                        "result": _latest_lightweight_landscape.model_dump(
+                            by_alias=True, exclude_none=True
+                        ),
+                    }
+                await lightweight_connection_manager.send_personal_message(
+                    json.dumps(response), websocket
+                )
+            else:
+                await lightweight_connection_manager.send_personal_message(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": msg_id,
+                            "error": {
+                                "code": -32601,
+                                "message": f"Method not found: {method}",
+                            },
+                        }
+                    ),
+                    websocket,
+                )
+
+    except WebSocketDisconnect:
+        lightweight_connection_manager.disconnect(websocket)

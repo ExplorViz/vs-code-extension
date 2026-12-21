@@ -199,6 +199,7 @@ class LandscapeBuilderService:
                     root_path=root_path,
                     city_id=city_id,
                     parent_district_id=entity_id,
+                    id_counter=id_counter,
                     gitignore_spec=gitignore_spec,
                     districts=districts,
                     buildings=buildings,

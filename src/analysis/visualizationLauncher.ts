@@ -2,12 +2,7 @@ import * as vscode from 'vscode';
 import { readDaemonServiceUrls } from '../models/types';
 
 export class VisualizationLauncher {
-    public buildFinishedAnalysisUrl(landscapeToken: string): string | undefined {
-        const trimmedToken = landscapeToken.trim();
-        if (!trimmedToken) {
-            return undefined;
-        }
-
+    private buildVisualizationBaseUrl(): URL | undefined {
         const serviceUrls = readDaemonServiceUrls();
         const baseUrl = serviceUrls.offlineFrontendUrl?.trim();
         if (!baseUrl) {
@@ -18,11 +13,40 @@ export class VisualizationLauncher {
             const url = new URL(baseUrl);
             const normalizedPath = url.pathname.replace(/\/+$/, '');
             url.pathname = `${normalizedPath}/visualization`;
-            url.searchParams.set('landscapeToken', trimmedToken);
-            return url.toString();
+            return url;
         } catch {
             return undefined;
         }
+    }
+
+    public buildFinishedAnalysisUrl(landscapeToken: string): string | undefined {
+        const trimmedToken = landscapeToken.trim();
+        if (!trimmedToken) {
+            return undefined;
+        }
+
+        const url = this.buildVisualizationBaseUrl();
+        if (!url) {
+            return undefined;
+        }
+
+        url.searchParams.set('landscapeToken', trimmedToken);
+        return url.toString();
+    }
+
+    public buildLightweightAnalysisUrl(port: number): string | undefined {
+        if (!Number.isInteger(port) || port <= 0) {
+            return undefined;
+        }
+
+        const url = this.buildVisualizationBaseUrl();
+        if (!url) {
+            return undefined;
+        }
+
+        url.searchParams.set('lightweight', 'true');
+        url.searchParams.set('port', String(port));
+        return url.toString();
     }
 
     public async openUrlInExternalBrowser(rawUrl: string): Promise<void> {
