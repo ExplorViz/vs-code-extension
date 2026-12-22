@@ -7,6 +7,7 @@ import {
     DaemonServiceUrls,
     readDaemonServiceUrls,
 } from '../models/types';
+import { FileChangeBatch } from '../analysis/workspaceFileWatcher';
 
 export interface DaemonClientCallbacks {
     onAnalysisAccepted: () => void;
@@ -217,6 +218,55 @@ export class DaemonClient implements vscode.Disposable {
 
             req.end();
         });
+    }
+
+    public sendLightweightFsEvents(workspaceUri: string, batch: FileChangeBatch): void {
+        const port = this.getPort();
+        if (!port) {
+            return;
+        }
+
+        const payload = JSON.stringify({
+            workspaceUri,
+            created: batch.created,
+            deleted: batch.deleted,
+        });
+
+        const req = http.request(
+            {
+                hostname: '127.0.0.1',
+                port,
+                path: '/lightweight-fs-events',
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(payload),
+                },
+            },
+            (res) => {
+                let body = '';
+                res.on('data', (chunk) => {
+                    body += chunk;
+                });
+                res.on('end', () => {
+                    if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+                        console.error(
+                            `[ExplorViz Extension] Daemon rejected fs events (${res.statusCode}): ${body}`
+                        );
+                    }
+                });
+            }
+        );
+
+        req.on('error', (err) => {
+            console.error(
+                '[ExplorViz Extension] Failed to send lightweight fs events to daemon:',
+                err.message
+            );
+        });
+
+        req.write(payload);
+        req.end();
     }
 
     public async syncServiceUrls(

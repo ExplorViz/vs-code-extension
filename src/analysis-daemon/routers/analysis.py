@@ -9,8 +9,11 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException
-from h11._abnf import status_code
-from models.analysis_config import FullAnalysisRequest, LightweightAnalysisRequest
+from models.analysis_config import (
+    FullAnalysisRequest,
+    LightweightAnalysisRequest,
+    LightweightFsEventsRequest,
+)
 from services.code_analyzer_client import (
     poll_analysis_until_done,
     send_bundle_to_code_analyzer,
@@ -21,10 +24,18 @@ from services.git_service import (
     init_git_repository,
     resolve_bundle_branch,
 )
-from services.landscape_builder_service import LandscapeBuilderService
+from services.landscape_builder_service import (
+    DEFAULT_IGNORED_DIRS,
+    LandscapeBuilderService,
+)
 
 from routers.socket import (
+    broadcast_lightweight_update,
     connection_manager,
+    debug_print_landscape,
+    get_active_lightweight_workspace,
+    get_lightweight_landscape,
+    lightweight_lock,
     set_lightweight_landscape,
     stop_lightweight_session,
 )
@@ -34,22 +45,7 @@ router = APIRouter()
 
 # TODO: move to some config file later
 POLL_INTERVAL_SECONDS = float(os.getenv("EXPLORVIZ_STATUS_POLL_INTERVAL", "1.0"))
-
-DEFAULT_BUNDLE_IGNORE_PATTERNS = (
-    ".git",
-    "node_modules",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    "dist",
-    "build",
-    "out",
-    "target",
-    ".next",
-    ".gradle",
-)
+FULL_REBUILD_THRESHOLD = 50
 
 
 async def _prepare_bundle_target(
@@ -85,7 +81,7 @@ async def _prepare_bundle_target(
         target_dir,
         staged_dir,
         symlinks=True,
-        ignore=shutil.ignore_patterns(*DEFAULT_BUNDLE_IGNORE_PATTERNS),
+        ignore=shutil.ignore_patterns(*DEFAULT_IGNORED_DIRS),
     )
 
     if not initialize_git_repo:
@@ -166,6 +162,42 @@ async def run_full_analysis(config: FullAnalysisRequest):
     await connection_manager.broadcast(json.dumps(event_payload))
 
 
+def _needs_full_rebuild(
+    service: LandscapeBuilderService,
+    workspace_root: Path,
+    landscape,
+    created: list[str],
+    deleted: list[str],
+) -> bool:
+    if len(created) + len(deleted) > FULL_REBUILD_THRESHOLD:
+        return True
+
+    for raw_rel in deleted:
+        rel_posix = service.normalize_rel_path(raw_rel)
+        if not rel_posix:
+            continue
+
+        if (
+            rel_posix == ".gitignore"
+            or service.district_id(rel_posix) in landscape.districts
+        ):
+            return True
+
+    for raw_rel in created:
+        rel_posix = service.normalize_rel_path(raw_rel)
+        if not rel_posix:
+            continue
+
+        if rel_posix == ".gitignore":
+            return True
+
+        candidate = workspace_root.joinpath(*rel_posix.split("/"))
+        if candidate.is_dir():
+            return True
+
+    return False
+
+
 @router.post("/start-full-analysis")
 async def start_full_analysis(
     config: FullAnalysisRequest,
@@ -179,11 +211,13 @@ async def start_full_analysis(
 async def start_lightweight_analysis(request: LightweightAnalysisRequest):
     try:
         service = LandscapeBuilderService()
-        landscape = await asyncio.to_thread(
-            service.build_from_workspace,
-            request.workspaceUri,
-        )
-        set_lightweight_landscape(landscape)
+        workspace_root = service.resolve_path(request.workspaceUri)
+        async with lightweight_lock:
+            landscape = await asyncio.to_thread(
+                service.build_from_workspace,
+                request.workspaceUri,
+            )
+            set_lightweight_landscape(landscape, workspace_root=workspace_root)
         return {"status": "ready"}
     except Exception as exc:
         print(
@@ -194,7 +228,53 @@ async def start_lightweight_analysis(request: LightweightAnalysisRequest):
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+@router.post("/lightweight-fs-events")
+async def lightweight_fs_events(request: LightweightFsEventsRequest):
+    service = LandscapeBuilderService()
+    workspace_root = service.resolve_path(request.workspaceUri)
+
+    async with lightweight_lock:
+        current = get_lightweight_landscape()
+        active_root = get_active_lightweight_workspace()
+        print(
+            f"[LW DEBUG] fs-events: created={request.created} deleted={request.deleted} "
+            f"match={workspace_root == active_root} has_landscape={current is not None}"
+        )
+        if current is None or active_root is None or workspace_root != active_root:
+            print("[LW DEBUG]   -> ignored")
+            return {"status": "ignored"}
+
+        if _needs_full_rebuild(
+            service, workspace_root, current, request.created, request.deleted
+        ):
+            print("[LW DEBUG]   -> FULL REBUILD")
+            updated = await asyncio.to_thread(
+                service.build_from_workspace,
+                workspace_root,
+            )
+            changed = True
+        else:
+            print("[LW DEBUG]   -> FAST PATCH")
+            updated, changed = await asyncio.to_thread(
+                service.apply_file_changes,
+                current,
+                workspace_root,
+                request.created,
+                request.deleted,
+            )
+
+        print(f"[LW DEBUG]   -> changed={changed}")
+        if not changed:
+            return {"status": "unchanged"}
+
+        set_lightweight_landscape(updated)
+        debug_print_landscape("after fs-events", updated)
+        await broadcast_lightweight_update(updated)
+        return {"status": "updated"}
+
+
 @router.post("/stop-lightweight-analysis")
 async def stop_lightweight_analysis():
-    await stop_lightweight_session()
+    async with lightweight_lock:
+        await stop_lightweight_session()
     return {"status": "stopped"}

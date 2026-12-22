@@ -48,3 +48,9 @@ class FullAnalysisRequest(BaseModel):
 
 class LightweightAnalysisRequest(BaseModel):
     workspaceUri: str
+
+
+class LightweightFsEventsRequest(BaseModel):
+    workspaceUri: str
+    created: list[str] = []
+    deleted: list[str] = []

@@ -20,6 +20,7 @@ import {
 } from './models/webviewMessages';
 import { OfflineAnalysisRunner } from './analysis/offlineAnalysisRunner';
 import { VisualizationLauncher } from './analysis/visualizationLauncher';
+import { FileChangeBatch, WorkspaceFileWatcher } from './analysis/workspaceFileWatcher';
 
 export class AnalysisControlProvider implements vscode.WebviewViewProvider {
     public static readonly viewType = 'explorviz.analysisControlView';
@@ -34,6 +35,8 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
     private readonly lightweightStatusBarItem: vscode.StatusBarItem;
     private isLightweightRunning = false;
     private lightweightOpenTarget: VisualizationOpenTarget | undefined;
+    private readonly workspaceFileWatcher: WorkspaceFileWatcher;
+    private activeLightweightWorkspaceUri: string | undefined;
 
     private currentView: vscode.WebviewView | undefined;
     private isAnalysisRunning = false;
@@ -64,6 +67,14 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
             },
         });
         context.subscriptions.push(this.daemonClient);
+
+        this.workspaceFileWatcher = new WorkspaceFileWatcher((batch: FileChangeBatch) => {
+            if (!this.isLightweightRunning || !this.activeLightweightWorkspaceUri) {
+                return;
+            }
+            this.daemonClient.sendLightweightFsEvents(this.activeLightweightWorkspaceUri, batch);
+        });
+        context.subscriptions.push(this.workspaceFileWatcher);
 
         this.statusBarItem = vscode.window.createStatusBarItem(
             vscode.StatusBarAlignment.Right,
@@ -193,6 +204,13 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                     {
                         type: EXT_TO_WV_MSG_TYPES.ANALYSIS_STATE_CHANGED,
                         isRunning: this.isAnalysisRunning,
+                    },
+                    webview
+                );
+                this.postToWebview(
+                    {
+                        type: EXT_TO_WV_MSG_TYPES.LIGHTWEIGHT_STATE_CHANGED,
+                        isRunning: this.isLightweightRunning,
                     },
                     webview
                 );
@@ -370,14 +388,13 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
             return;
         }
 
-        const workspaceUri = vscode.workspace.workspaceFolders?.[0]?.uri.toString();
-        if (!workspaceUri) {
-            void vscode.window.showWarningMessage(
-                'No workspace folder is currently open.'
-            );
+        const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+        if (!workspaceFolder) {
+            void vscode.window.showWarningMessage('No workspace folder is currently open.');
             return;
         }
 
+        const workspaceUri = workspaceFolder.uri.toString();
         const ok = await this.daemonClient.sendStartLightweightAnalysisToDaemon(workspaceUri);
         if (!ok) {
             return;
@@ -398,8 +415,10 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                 ? message.target
                 : this.preferences.getAutoOpenSettings().target;
 
+        this.activeLightweightWorkspaceUri = workspaceUri;
         this.lightweightOpenTarget = target;
         this.setLightweightRunning(true);
+        this.workspaceFileWatcher.start(workspaceFolder);
 
         if (target === 'vscode') {
             await this.launcher.openUrlInVsCodeTab(targetUrl);
@@ -445,6 +464,8 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         if (running) {
             this.lightweightStatusBarItem.show();
         } else {
+            this.workspaceFileWatcher.stop();
+            this.activeLightweightWorkspaceUri = undefined;
             this.lightweightStatusBarItem.hide();
         }
         this.postToWebview({

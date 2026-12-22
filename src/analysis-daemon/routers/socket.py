@@ -1,5 +1,8 @@
+from glob import glob
+import asyncio
 import json
 import sys
+from pathlib import Path
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from models.landscape.models import FlatLandscape
@@ -61,17 +64,90 @@ async def analysis_websocket(websocket: WebSocket):
 
 
 lightweight_connection_manager = ConnectionManager()
+lightweight_lock = asyncio.Lock()
 _latest_lightweight_landscape: FlatLandscape | None = None
+_active_lightweight_workspace: Path | None = None
+
+DISCONNECT_GRACE_SECONDS = 3.0
+_disconnect_grace_task: asyncio.Task[None] | None = None
 
 
-def set_lightweight_landscape(landscape: FlatLandscape) -> None:
-    global _latest_lightweight_landscape
+def _cancel_disconnect_grace_task() -> None:
+    global _disconnect_grace_task
+    if _disconnect_grace_task is not None and not _disconnect_grace_task.done():
+        _disconnect_grace_task.cancel()
+    _disconnect_grace_task = None
+
+
+async def _end_session_after_grace() -> None:
+    global \
+        _latest_lightweight_landscape, \
+        _active_lightweight_workspace, \
+        _disconnect_grace_task
+    try:
+        await asyncio.sleep(DISCONNECT_GRACE_SECONDS)
+
+        async with lightweight_lock:
+            if lightweight_connection_manager.active_connections:
+                return
+            if _latest_lightweight_landscape is None:
+                return
+
+            _latest_lightweight_landscape = None
+            _active_lightweight_workspace = None
+
+            await connection_manager.broadcast(
+                json.dumps({"event": "lightweight_session_ended"})
+            )
+    except asyncio.CancelledError:
+        return
+    finally:
+        if _disconnect_grace_task is asyncio.current_task():
+            _disconnect_grace_task = None
+
+
+def set_lightweight_landscape(
+    landscape: FlatLandscape,
+    workspace_root: Path | None = None,
+) -> None:
+    global _latest_lightweight_landscape, _active_lightweight_workspace
+    _cancel_disconnect_grace_task()
     _latest_lightweight_landscape = landscape
+    if workspace_root is not None:
+        _active_lightweight_workspace = workspace_root
+
+
+def get_lightweight_landscape() -> FlatLandscape | None:
+    return _latest_lightweight_landscape
+
+
+def get_active_lightweight_workspace() -> Path | None:
+    return _active_lightweight_workspace
+
+
+async def broadcast_lightweight_update(landscape: FlatLandscape) -> None:
+    if not lightweight_connection_manager.active_connections:
+        return
+
+    payload = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "method": "landscape/updated",
+            "params": {
+                "flatLandscapeData": landscape.model_dump(
+                    by_alias=True, exclude_none=True
+                ),
+            },
+        }
+    )
+    await lightweight_connection_manager.broadcast(payload)
 
 
 async def stop_lightweight_session() -> None:
-    global _latest_lightweight_landscape
+    global _latest_lightweight_landscape, _active_lightweight_workspace
+    _cancel_disconnect_grace_task()
     _latest_lightweight_landscape = None
+    _active_lightweight_workspace = None
 
     notification = json.dumps(
         {
@@ -90,7 +166,9 @@ async def stop_lightweight_session() -> None:
 
 @router.websocket("/ws/lightweight")
 async def lightweight_websocket(websocket: WebSocket):
+    global _disconnect_grace_task
     await lightweight_connection_manager.connect(websocket)
+    _cancel_disconnect_grace_task()
 
     try:
         while True:
@@ -114,23 +192,27 @@ async def lightweight_websocket(websocket: WebSocket):
             method = msg.get("method")
 
             if method == "landscape/getInitialFlat":
-                if _latest_lightweight_landscape is None:
-                    response = {
-                        "jsonrpc": "2.0",
-                        "id": msg_id,
-                        "error": {
-                            "code": -32000,
-                            "message": "No lightweight landscape has been built yet.",
-                        },
-                    }
-                else:
-                    response = {
-                        "jsonrpc": "2.0",
-                        "id": msg_id,
-                        "result": _latest_lightweight_landscape.model_dump(
-                            by_alias=True, exclude_none=True
-                        ),
-                    }
+                async with lightweight_lock:
+                    debug_print_landscape(
+                        "getInitialFlat (on refresh)", _latest_lightweight_landscape
+                    )
+                    if _latest_lightweight_landscape is None:
+                        response = {
+                            "jsonrpc": "2.0",
+                            "id": msg_id,
+                            "error": {
+                                "code": -32000,
+                                "message": "No lightweight landscape has been built yet.",
+                            },
+                        }
+                    else:
+                        response = {
+                            "jsonrpc": "2.0",
+                            "id": msg_id,
+                            "result": _latest_lightweight_landscape.model_dump(
+                                by_alias=True, exclude_none=True
+                            ),
+                        }
                 await lightweight_connection_manager.send_personal_message(
                     json.dumps(response), websocket
                 )
@@ -150,8 +232,45 @@ async def lightweight_websocket(websocket: WebSocket):
                 )
 
     except WebSocketDisconnect:
+        was_active = websocket in lightweight_connection_manager.active_connections
         lightweight_connection_manager.disconnect(websocket)
-        if not lightweight_connection_manager.active_connections:
-            await connection_manager.broadcast(
-                json.dumps({"event": "lightweight_session_ended"})
+        if (
+            was_active
+            and _latest_lightweight_landscape is not None
+            and not lightweight_connection_manager.active_connections
+        ):
+            _cancel_disconnect_grace_task()
+            _disconnect_grace_task = asyncio.create_task(_end_session_after_grace())
+
+
+def debug_print_landscape(label: str, landscape: FlatLandscape | None) -> None:
+    if landscape is None:
+        print(f"[LW DEBUG] {label}: landscape is None")
+        return
+
+    building_ids = sorted(landscape.buildings.keys())
+    district_ids = sorted(landscape.districts.keys())
+    print(
+        f"[LW DEBUG] {label}: {len(building_ids)} buildings, {len(district_ids)} districts"
+    )
+    print(f"[LW DEBUG]   buildings: {building_ids}")
+    print(f"[LW DEBUG]   districts: {district_ids}")
+
+    city = next(iter(landscape.cities.values()), None)
+    if city is not None:
+        dangling_root = [
+            bid for bid in city.building_ids if bid not in landscape.buildings
+        ]
+        dangling_all = [
+            bid
+            for bid in city.all_contained_building_ids
+            if bid not in landscape.buildings
+        ]
+        if dangling_root or dangling_all:
+            print(f"[LW DEBUG]   DANGLING city.building_ids: {dangling_root}")
+            print(
+                f"[LW DEBUG]   DANGLING city.all_contained_building_ids: {dangling_all}"
             )
+
+    # Uncomment if your workspace is small and you want the full serialized JSON:
+    print(landscape.model_dump_json(by_alias=True, exclude_none=True, indent=2))
