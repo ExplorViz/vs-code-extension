@@ -167,51 +167,6 @@ export default function App() {
         >
             <h3 style={{ marginTop: 0, marginBottom: '12px' }}>Analysis Controls</h3>
 
-            <div style={{ marginBottom: '16px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
-                    <input
-                        type="checkbox"
-                        checked={autoOpenEnabled}
-                        onChange={handleAutoOpenToggle}
-                    />
-                    Open Visualization Automatically
-                </label>
-
-                {autoOpenEnabled && (
-                    <div
-                        style={{
-                            marginTop: '8px',
-                            marginLeft: '22px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                        }}
-                    >
-                        <label htmlFor="auto-open-target" style={{ fontSize: '12px' }}>
-                            Open in:
-                        </label>
-                        <select
-                            id="auto-open-target"
-                            value={autoOpenTarget}
-                            onChange={handleAutoOpenTargetChange}
-                            style={{
-                                flex: 1,
-                                padding: '4px 6px',
-                                background: 'var(--vscode-dropdown-background)',
-                                color: 'var(--vscode-dropdown-foreground)',
-                                border: '1px solid var(--vscode-dropdown-border)',
-                                borderRadius: '2px',
-                                fontFamily: 'var(--vscode-font-family)',
-                                fontSize: '12px',
-                            }}
-                        >
-                            <option value="browser">Browser</option>
-                            <option value="vscode">VS Code</option>
-                        </select>
-                    </div>
-                )}
-            </div>
-
             <div style={connectivityToggleContainerStyle}>
                 <span style={{ fontWeight: 500 }}>Connectivity Mode:</span>
                 <div
@@ -236,33 +191,6 @@ export default function App() {
                         Offline
                     </button>
                 </div>
-            </div>
-
-            <div style={{ display: connectivityMode === 'offline' ? 'block' : 'none', marginBottom: '14px' }}>
-                <label
-                    htmlFor="analysis-export-target-path"
-                    style={{ display: 'block', marginBottom: '4px', fontSize: '12px', fontWeight: 500 }}
-                >
-                    Export Target Path
-                </label>
-                <input
-                    id="analysis-export-target-path"
-                    type="text"
-                    value={exportTargetPath}
-                    placeholder="e.g. /path/to/export-dir"
-                    onChange={handleExportTargetPathChange}
-                    style={{
-                        width: '100%',
-                        boxSizing: 'border-box',
-                        padding: '5px 7px',
-                        background: 'var(--vscode-input-background)',
-                        color: 'var(--vscode-input-foreground)',
-                        border: '1px solid var(--vscode-input-border, transparent)',
-                        borderRadius: '2px',
-                        fontFamily: 'var(--vscode-font-family)',
-                        fontSize: '12px',
-                    }}
-                />
             </div>
 
             <div style={{ marginTop: '20px' }}>
@@ -333,6 +261,13 @@ export default function App() {
                 </div>
                 <div style={{ display: activeTab === 'full' ? 'block' : 'none' }}>
                     <FullAnalysisTab
+                        connectivityMode={connectivityMode}
+                        exportTargetPath={exportTargetPath}
+                        onExportTargetPathChange={handleExportTargetPathChange}
+                        autoOpenEnabled={autoOpenEnabled}
+                        autoOpenTarget={autoOpenTarget}
+                        onAutoOpenToggle={handleAutoOpenToggle}
+                        onAutoOpenTargetChange={handleAutoOpenTargetChange}
                         isAnalysisRunning={isAnalysisRunning}
                         analysisBanner={analysisBanner}
                         onDismissBanner={handleDismissBanner}

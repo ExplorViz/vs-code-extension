@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ApplicationEntry, AnalysisStatusBanner } from '../../../src/models/types';
+import {
+    ApplicationEntry,
+    AnalysisStatusBanner,
+    ConnectivityMode,
+    VisualizationOpenTarget
+} from '../../../src/models/types';
 import { FullAnalysisConfig, SamplingPeriod } from '../../../src/models/fullAnalysisConfig';
 import {
     EXT_TO_WV_MSG_TYPES,
@@ -11,6 +16,13 @@ import { TooltipBadge } from './TooltipBadge';
 import { AnalysisStatusBannerView } from './AnalysisStatusBannerView';
 
 interface FullAnalysisTabProps {
+    connectivityMode: ConnectivityMode;
+    exportTargetPath: string;
+    onExportTargetPathChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+    autoOpenEnabled: boolean;
+    autoOpenTarget: VisualizationOpenTarget;
+    onAutoOpenToggle: (e: React.ChangeEvent<HTMLInputElement>) => void;
+    onAutoOpenTargetChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
     isAnalysisRunning: boolean;
     analysisBanner: AnalysisStatusBanner | null;
     onDismissBanner: () => void;
@@ -29,6 +41,13 @@ const parseOptionalInt = (value: string): number | null => {
 };
 
 export function FullAnalysisTab({
+    connectivityMode,
+    exportTargetPath,
+    onExportTargetPathChange,
+    autoOpenEnabled,
+    autoOpenTarget,
+    onAutoOpenToggle,
+    onAutoOpenTargetChange,
     isAnalysisRunning,
     analysisBanner,
     onDismissBanner,
@@ -173,6 +192,22 @@ export function FullAnalysisTab({
 
     return (
         <div role="tabpanel">
+            {connectivityMode === 'offline' && (
+                <div style={{ marginBottom: '12px' }}>
+                    <div style={labelRowStyle}>
+                        <label htmlFor='analysis-export-target-path'>Export Target Path</label>
+                    </div>
+                    <input
+                        id="analysis-export-target-path"
+                        type="text"
+                        value={exportTargetPath}
+                        placeholder="e.g. /path/to/export-dir"
+                        onChange={onExportTargetPathChange}
+                        style={inputStyle}
+                    />
+                </div>
+            )}
+
             <CollapsibleSection
                 title="Repository"
                 isOpen={openSections.repository}
@@ -593,6 +628,42 @@ export function FullAnalysisTab({
                     </label>
                 </div>
             </CollapsibleSection>
+
+            <div style={{ marginBottom: '12px' }}>
+                <label style={checkboxRowStyle}>
+                    <input
+                        type="checkbox"
+                        checked={autoOpenEnabled}
+                        onChange={onAutoOpenToggle}
+                    />
+                    <span>Open Visualization Automatically</span>
+                </label>
+
+                {autoOpenEnabled && (
+                    <div
+                        style={{
+                            marginTop: '8px',
+                            marginLeft: '22px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                        }}
+                    >
+                        <label htmlFor="auto-open-target" style={{ fontSize: '12px' }}>
+                            Open in:
+                        </label>
+                        <select
+                            id="auto-open-target"
+                            value={autoOpenTarget}
+                            onChange={onAutoOpenTargetChange}
+                            style={{ ...inputStyle, flex: 1, width: 'auto' }}
+                        >
+                            <option value="browser">Browser</option>
+                            <option value="vscode">VS Code</option>
+                        </select>
+                    </div>
+                )}
+            </div>
 
             <div className="analysis-trigger-group">
                 {!isGitRepo && (
