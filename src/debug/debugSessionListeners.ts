@@ -4,6 +4,7 @@ import { SessionViewProvider } from "../SessionViewProvider";
 import { getVariablesFromCurrentEditor } from "./variableTokenScanner";
 import { DebugProtocol } from "@vscode/debugprotocol";
 import { dapRequest } from "./dapRequest";
+import { describeRecordingStopReason } from "./tracing/recordingStopReason";
 import { areRecommendedWorkspaceSettingsActive } from "../settings/recommendedWorkspaceSettings";
 
 export function registerDebugSessionListeners(
@@ -86,6 +87,7 @@ export function registerDebugSessionListeners(
                 // The debug adapter is the single source of truth for the recording state.
                 state.debug.isRecordingTracing = m?.body?.recording === true;
                 sessionViewProvider.refreshHTML();
+                showRecordingStopReason(m?.body?.reason);
                 break;
 
               case "stopped":
@@ -110,6 +112,13 @@ export function registerDebugSessionListeners(
   );
 }
 
+
+function showRecordingStopReason(reason: unknown): void {
+  const message = describeRecordingStopReason(reason);
+  if (message !== undefined) {
+    void vscode.window.showInformationMessage(message);
+  }
+}
 
 export async function restoreStoppedDebugStateIfPossible(
   state: ExtensionState,

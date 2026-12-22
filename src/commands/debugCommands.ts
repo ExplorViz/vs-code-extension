@@ -66,7 +66,9 @@ export function registerDebugCommands(
           try {
             await dapRequest(session, "stopTracing", {});
           } catch (error) {
-            void vscode.window.showErrorMessage(`stopTracing failed: ${String(error)}`);
+            void vscode.window.showErrorMessage(
+              `ExplorViz: ${error instanceof Error ? error.message : String(error)}`
+            );
           }
         }
         state.debug.isRecordingTracing = false;

@@ -5,6 +5,7 @@ import {
   parsePackageDeclaration,
   sourceFileOfClass,
 } from "../../debug/tracing/basePackages";
+import { describeRecordingStopReason } from "../../debug/tracing/recordingStopReason";
 import {
   findPackageNameWarning,
   parseFilterList,
@@ -106,5 +107,19 @@ suite("Base package detection", () => {
   test("maps a class name to its source file", () => {
     assert.strictEqual(sourceFileOfClass("shop.Shop"), "shop/Shop.java");
     assert.strictEqual(sourceFileOfClass("com.example.Outer$Inner"), "com/example/Outer.java");
+  });
+});
+
+suite("Recording stop reasons", () => {
+  test("explains why the debug adapter stopped the recording", () => {
+    for (const reason of ["debugger_evaluation", "restart_frame", "hot_code_replace", "event_subscription_failed"]) {
+      assert.match(describeRecordingStopReason(reason) ?? "", /^ExplorViz stopped the recording because /, reason);
+    }
+  });
+
+  test("shows no message if the recording started or was stopped by the user", () => {
+    for (const reason of [undefined, null, "recording_stopped", "vm_terminated", "vm_disconnected", 5]) {
+      assert.strictEqual(describeRecordingStopReason(reason), undefined);
+    }
   });
 });
