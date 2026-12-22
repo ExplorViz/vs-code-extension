@@ -69,6 +69,25 @@ def set_lightweight_landscape(landscape: FlatLandscape) -> None:
     _latest_lightweight_landscape = landscape
 
 
+async def stop_lightweight_session() -> None:
+    global _latest_lightweight_landscape
+    _latest_lightweight_landscape = None
+
+    notification = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "method": "landscape/sessionEnded",
+        }
+    )
+    for ws in list(lightweight_connection_manager.active_connections):
+        try:
+            await ws.send_text(notification)
+            await ws.close(code=4000, reason="Session ended by VS Code")
+        except Exception:
+            pass
+        lightweight_connection_manager.disconnect(ws)
+
+
 @router.websocket("/ws/lightweight")
 async def lightweight_websocket(websocket: WebSocket):
     await lightweight_connection_manager.connect(websocket)
@@ -132,3 +151,7 @@ async def lightweight_websocket(websocket: WebSocket):
 
     except WebSocketDisconnect:
         lightweight_connection_manager.disconnect(websocket)
+        if not lightweight_connection_manager.active_connections:
+            await connection_manager.broadcast(
+                json.dumps({"event": "lightweight_session_ended"})
+            )

@@ -30,6 +30,7 @@ export default function App() {
     const [activeTab, setActiveTab] = useState<ActiveTab>('full');
     const [connectivityMode, setConnectivityMode] = useState<ConnectivityMode>('online');
     const [isAnalysisRunning, setIsAnalysisRunning] = useState(false);
+    const [isLightweightRunning, setIsLightweightRunning] = useState(false);
     const [analysisBanner, setAnalysisBanner] = useState<AnalysisStatusBanner | null>(null);
     const [autoOpenEnabled, setAutoOpenEnabled] = useState(true);
     const [autoOpenTarget, setAutoOpenTarget] = useState<VisualizationOpenTarget>('browser');
@@ -84,6 +85,10 @@ export default function App() {
 
                 case EXT_TO_WV_MSG_TYPES.GIT_REPOSITORY_INFO:
                     // Handled by FUllAnalysisTab
+                    break;
+
+                case EXT_TO_WV_MSG_TYPES.LIGHTWEIGHT_STATE_CHANGED:
+                    setIsLightweightRunning(Boolean(message.isRunning));
                     break;
             }
         };
@@ -149,6 +154,13 @@ export default function App() {
     const handleStartLightweightAnalysis = () => {
         vscode.postMessage({
             type: WV_TO_EXT_MSG_TYPES.START_LIGHTWEIGHT_ANALYSIS,
+            target: autoOpenTarget,
+        });
+    };
+
+    const handleStopLightweightAnalysis = () => {
+        vscode.postMessage({
+            type: WV_TO_EXT_MSG_TYPES.STOP_LIGHTWEIGHT_ANALYSIS,
         });
     };
 
@@ -256,7 +268,11 @@ export default function App() {
 
                 <div style={{ display: activeTab === 'lightweight' ? 'block' : 'none' }}>
                     <LightweightAnalysisTab
+                        openTarget={autoOpenTarget}
+                        onOpenTargetChange={handleAutoOpenTargetChange}
+                        isRunning={isLightweightRunning}
                         onStartAnalysis={handleStartLightweightAnalysis}
+                        onStopAnalysis={handleStopLightweightAnalysis}
                     />
                 </div>
                 <div style={{ display: activeTab === 'full' ? 'block' : 'none' }}>

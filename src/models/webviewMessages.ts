@@ -14,6 +14,7 @@ export const EXT_TO_WV_MSG_TYPES = {
     CONNECTIVITY_MODE_CHANGED: 'connectivityModeChanged',
     EXPORT_TARGET_PATH_CHANGED: 'exportTargetPathChanged',
     GIT_REPOSITORY_INFO: 'gitRepositoryInfo',
+    LIGHTWEIGHT_STATE_CHANGED: 'lightweightStateChanged',
 } as const;
 
 export const WV_TO_EXT_MSG_TYPES = {
@@ -23,6 +24,7 @@ export const WV_TO_EXT_MSG_TYPES = {
     START_FULL_ANALYSIS: 'startFullAnalysis',
     UPDATE_AUTO_OPEN_SETTINGS: 'updateAutoOpenSettings',
     START_LIGHTWEIGHT_ANALYSIS: 'startLightweightAnalysis',
+    STOP_LIGHTWEIGHT_ANALYSIS: 'stopLightweightAnalysis',
 } as const;
 
 export type ExtensionToWebviewMessage =
@@ -54,6 +56,10 @@ export type ExtensionToWebviewMessage =
         repoPath: string;
         isGitRepo: boolean;
         branches: string[];
+    }
+    | {
+        type: typeof EXT_TO_WV_MSG_TYPES.LIGHTWEIGHT_STATE_CHANGED;
+        isRunning: boolean;
     };
 
 export type WebviewToExtensionMessage =
@@ -80,5 +86,9 @@ export type WebviewToExtensionMessage =
         target?: VisualizationOpenTarget;
     }
     | {
-        type: typeof WV_TO_EXT_MSG_TYPES.START_LIGHTWEIGHT_ANALYSIS
+        type: typeof WV_TO_EXT_MSG_TYPES.START_LIGHTWEIGHT_ANALYSIS;
+        target?: VisualizationOpenTarget;
+    }
+    | {
+        type: typeof WV_TO_EXT_MSG_TYPES.STOP_LIGHTWEIGHT_ANALYSIS;
     };

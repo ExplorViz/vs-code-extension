@@ -10,6 +10,7 @@ import {
     AnalysisStatusBanner,
     AutoOpenVisualizationSettings,
     ConnectivityMode,
+    VisualizationOpenTarget,
 } from './models/types';
 import {
     EXT_TO_WV_MSG_TYPES,
@@ -29,6 +30,10 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
     private readonly launcher: VisualizationLauncher;
     private readonly offlineRunner: OfflineAnalysisRunner;
     private readonly daemonClient: DaemonClient;
+
+    private readonly lightweightStatusBarItem: vscode.StatusBarItem;
+    private isLightweightRunning = false;
+    private lightweightOpenTarget: VisualizationOpenTarget | undefined;
 
     private currentView: vscode.WebviewView | undefined;
     private isAnalysisRunning = false;
@@ -54,6 +59,9 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
             onConnectionClosed: () => {
                 this.setAnalysisRunning(false);
             },
+            onLightweightSessionEnded: () => {
+                this.setLightweightRunning(false);
+            },
         });
         context.subscriptions.push(this.daemonClient);
 
@@ -64,6 +72,14 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         this.statusBarItem.text = '$(sync~spin) ExplorViz: Analysis running...';
         this.statusBarItem.tooltip = 'A full analysis is currently running in the background';
         context.subscriptions.push(this.statusBarItem);
+
+        this.lightweightStatusBarItem = vscode.window.createStatusBarItem(
+            vscode.StatusBarAlignment.Right,
+            99
+        );
+        this.lightweightStatusBarItem.text = '$(radio-tower) ExplorViz: Lightweight analysis active';
+        this.lightweightStatusBarItem.tooltip = 'Lightweight analysis session is currently active';
+        context.subscriptions.push(this.lightweightStatusBarItem);
     }
 
     public resolveWebviewView(
@@ -87,6 +103,13 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
                     {
                         type: EXT_TO_WV_MSG_TYPES.AUTO_OPEN_SETTINGS_CHANGED,
                         settings: this.preferences.getAutoOpenSettings(),
+                    },
+                    webviewView.webview
+                );
+                this.postToWebview(
+                    {
+                        type: EXT_TO_WV_MSG_TYPES.LIGHTWEIGHT_STATE_CHANGED,
+                        isRunning: this.isLightweightRunning,
                     },
                     webviewView.webview
                 );
@@ -236,7 +259,12 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
             }
 
             case WV_TO_EXT_MSG_TYPES.START_LIGHTWEIGHT_ANALYSIS: {
-                await this.handleStartLightweightAnalysis();
+                await this.handleStartLightweightAnalysis(message);
+                return;
+            }
+
+            case WV_TO_EXT_MSG_TYPES.STOP_LIGHTWEIGHT_ANALYSIS: {
+                await this.handleStopLightweightAnalysis();
                 return;
             }
         }
@@ -330,7 +358,18 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         }
     }
 
-    private async handleStartLightweightAnalysis(): Promise<void> {
+    private async handleStartLightweightAnalysis(
+        message: Partial<
+            Extract<
+                WebviewToExtensionMessage,
+                { type: typeof WV_TO_EXT_MSG_TYPES.START_LIGHTWEIGHT_ANALYSIS }
+            >
+        >
+    ): Promise<void> {
+        if (this.isLightweightRunning) {
+            return;
+        }
+
         const workspaceUri = vscode.workspace.workspaceFolders?.[0]?.uri.toString();
         if (!workspaceUri) {
             void vscode.window.showWarningMessage(
@@ -350,7 +389,21 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         }
 
         const targetUrl = this.launcher.buildLightweightAnalysisUrl(port);
-        if (targetUrl) {
+        if (!targetUrl) {
+            return;
+        }
+
+        const target =
+            message.target === 'vscode' || message.target === 'browser'
+                ? message.target
+                : this.preferences.getAutoOpenSettings().target;
+
+        this.lightweightOpenTarget = target;
+        this.setLightweightRunning(true);
+
+        if (target === 'vscode') {
+            await this.launcher.openUrlInVsCodeTab(targetUrl);
+        } else {
             await this.launcher.openUrlInExternalBrowser(targetUrl);
         }
     }
@@ -365,6 +418,38 @@ export class AnalysisControlProvider implements vscode.WebviewViewProvider {
         this.postToWebview({
             type: EXT_TO_WV_MSG_TYPES.ANALYSIS_STATE_CHANGED,
             isRunning: this.isAnalysisRunning,
+        });
+    }
+
+    private async handleStopLightweightAnalysis(): Promise<void> {
+        await this.daemonClient.sendStopLightweightAnalysisToDaemon();
+        this.setLightweightRunning(false);
+
+        if (this.lightweightOpenTarget === 'vscode') {
+            for (const group of vscode.window.tabGroups.all) {
+                for (const tab of group.tabs) {
+                    if (
+                        tab.input instanceof vscode.TabInputWebview &&
+                        tab.input.viewType.includes('simpleBrowser')
+                    ) {
+                        await vscode.window.tabGroups.close(tab);
+                    }
+                }
+            }
+        }
+        this.lightweightOpenTarget = undefined;
+    }
+
+    private setLightweightRunning(running: boolean): void {
+        this.isLightweightRunning = running;
+        if (running) {
+            this.lightweightStatusBarItem.show();
+        } else {
+            this.lightweightStatusBarItem.hide();
+        }
+        this.postToWebview({
+            type: EXT_TO_WV_MSG_TYPES.LIGHTWEIGHT_STATE_CHANGED,
+            isRunning: this.isLightweightRunning,
         });
     }
 

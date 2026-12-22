@@ -12,6 +12,7 @@ export interface DaemonClientCallbacks {
     onAnalysisAccepted: () => void;
     onAnalysisFinished: (banner: AnalysisStatusBanner) => void;
     onConnectionClosed: () => void;
+    onLightweightSessionEnded: () => void;
 }
 
 export class DaemonClient implements vscode.Disposable {
@@ -61,6 +62,10 @@ export class DaemonClient implements vscode.Disposable {
                     };
 
                     this.callbacks.onAnalysisFinished(banner);
+                }
+
+                if (msg?.event === 'lightweight_session_ended') {
+                    this.callbacks.onLightweightSessionEnded();
                 }
             } catch {
                 // Ignore malformed WebSocket frames
@@ -135,6 +140,10 @@ export class DaemonClient implements vscode.Disposable {
             return Promise.resolve(false);
         }
 
+        if (!this.wsClient || this.wsClient.readyState !== WebSocket.OPEN) {
+            this.connectWebSocket(port);
+        }
+
         const payload = JSON.stringify({ workspaceUri });
 
         return new Promise<boolean>((resolve) => {
@@ -175,6 +184,37 @@ export class DaemonClient implements vscode.Disposable {
             });
 
             req.write(payload);
+            req.end();
+        });
+    }
+
+    public sendStopLightweightAnalysisToDaemon(): Promise<boolean> {
+        const port = this.getPort();
+        if (!port) {
+            return Promise.resolve(false);
+        }
+
+        return new Promise<boolean>((resolve) => {
+            const req = http.request(
+                {
+                    hostname: '127.0.0.1',
+                    port,
+                    path: '/stop-lightweight-analysis',
+                    method: 'POST',
+                },
+                (res) => {
+                    res.resume();
+                    res.on('end', () => {
+                        resolve(Boolean(res.statusCode && res.statusCode >= 200 && res.statusCode < 300));
+                    });
+                }
+            );
+
+            req.on('error', (err) => {
+                console.error('[ExplorViz Extension] Failed to stop lightweight analysis:', err.message);
+                resolve(false);
+            });
+
             req.end();
         });
     }
