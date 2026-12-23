@@ -2,5 +2,6 @@ fastapi==0.163.1
 uvicorn==0.54.0
 tree-sitter==0.26.1
 tree-sitter-java==0.23.5
-websockets=17.4
-httpx=0.28.1
+websockets==17.4
+httpx==0.28.1
+pathspec==1.0.4

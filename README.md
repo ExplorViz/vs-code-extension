@@ -12,6 +12,35 @@ This project uses npm and `package-lock.json`; do not use pnpm or yarn here. Thi
 
 To add a dependency, use `npm install <package>` (or `npm install --save-dev <package>` for a development dependency). npm updates `package.json` and `package-lock.json` together. If you edit `package.json` manually, run `npm install --package-lock-only` to update the lockfile. Once the lockfile is up to date, use `npm ci` to install the exact locked dependency versions.
 
+### Setup Project Analysis
+1. Build the webview for the extension sidebar menu:
+```
+cd analysis-webview
+npm install
+npm run build     (must be repeated for every change to analysis-webview)
+```
+2. Get the code-analyzer and build an uber-jar:
+```
+cd <project-root>
+npm run build:code-analyzer
+```
+3. Initialize Daemon venv on first start:
+   - Press **F5** when inside the VS Code window to start Dev Mode
+      - If some pop-up opens, asking whether to continue or not, click 'Debug anyways'
+   - When doing this for the first time, the extension will create a virtual environment in the extension's storage and install the Daemon's dependencies
+
+#### How to work with it
+- If you want to work with the full analysis:
+   - Start an instance of the Landscape Service
+   - If you want to work with the online mode:
+      - Start an instance of the Code Analyzer
+   - If you want to directly open the frontend:
+      - Start an instance of the frontend (start the docker containers)
+- If you want to work with the lightweight analysis:
+   - Start an instance of the frontend (start the docker containers)
+
+
+
 ## Start the Extension Without the Extension Host Debugger
 
 Pressing **F5** or selecting **Run Extension** starts the Extension Development Host with an attached debugger. To start the extension in development mode **without** the debugger:
