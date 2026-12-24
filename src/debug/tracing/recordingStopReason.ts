@@ -17,6 +17,11 @@ export function describeRecordingStopReason(reason: unknown): string | undefined
       return `ExplorViz stopped the recording because a stack frame was restarted. ${END_OF_RECORDING}`;
     case "hot_code_replace":
       return `ExplorViz stopped the recording because changed code was loaded into the running program. ${END_OF_RECORDING}`;
+    case "unsafe_resume":
+      return (
+        "ExplorViz stopped the recording because several threads were continued at once, or a thread was continued " +
+        `that had not stopped for you. ${END_OF_RECORDING}`
+      );
     case "event_subscription_failed":
       return "ExplorViz stopped the recording because of an internal error. Restart the debug session to record again.";
     default:

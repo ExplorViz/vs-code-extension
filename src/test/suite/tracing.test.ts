@@ -112,7 +112,14 @@ suite("Base package detection", () => {
 
 suite("Recording stop reasons", () => {
   test("explains why the debug adapter stopped the recording", () => {
-    for (const reason of ["debugger_evaluation", "restart_frame", "hot_code_replace", "event_subscription_failed"]) {
+    const reasons = [
+      "debugger_evaluation",
+      "restart_frame",
+      "hot_code_replace",
+      "unsafe_resume",
+      "event_subscription_failed",
+    ];
+    for (const reason of reasons) {
       assert.match(describeRecordingStopReason(reason) ?? "", /^ExplorViz stopped the recording because /, reason);
     }
   });
