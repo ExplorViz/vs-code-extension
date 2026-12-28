@@ -5,6 +5,8 @@ import pathspec
 from models.landscape.enums import Language, ModelType, TypeOfAnalysis
 from models.landscape.models import Building, City, District, FlatLandscape
 
+from services.metrics_service import collect_building_metrics
+
 DEFAULT_IGNORED_DIRS = frozenset(
     {
         ".git",
@@ -250,6 +252,7 @@ class LandscapeBuilderService:
                 parent_parts=parts[:-1],
             )
 
+            language = self._detect_language(file_path)
             building = Building(
                 id=building_id,
                 name=parts[-1],
@@ -258,7 +261,8 @@ class LandscapeBuilderService:
                 origin_of_data=TypeOfAnalysis.STATIC,
                 parent_city_id=city_id,
                 parent_district_id=parent_district_id,
-                language=self._detect_language(file_path),
+                language=language,
+                metrics=collect_building_metrics(file_path, language),
             )
             landscape.buildings[building_id] = building
 
@@ -334,6 +338,7 @@ class LandscapeBuilderService:
 
             elif entry.is_file():
                 entity_id = self.building_id(rel_posix)
+                language = self._detect_language(entry)
                 building = Building(
                     id=entity_id,
                     name=entry.name,
@@ -342,7 +347,8 @@ class LandscapeBuilderService:
                     origin_of_data=TypeOfAnalysis.STATIC,
                     parent_city_id=city_id,
                     parent_district_id=parent_district_id,
-                    language=self._detect_language(entry),
+                    language=language,
+                    metrics=collect_building_metrics(entry, language),
                 )
                 buildings[building.id] = building
                 child_building_ids.append(building.id)
@@ -397,11 +403,9 @@ class LandscapeBuilderService:
                 if gitignore_spec.match_file(f"{dir_rel}/"):
                     return True
 
-        if gitignore_spec is not None:
-            if gitignore_spec.match_file("/".join(parts)):
-                return True
-
-        return False
+        return bool(
+            gitignore_spec is not None and gitignore_spec.match_file("/".join(parts))
+        )
 
     @staticmethod
     def _load_gitignore(root_path: Path) -> pathspec.PathSpec | None:
