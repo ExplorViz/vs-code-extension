@@ -20,3 +20,6 @@
   (ternary_expression)
   (binary_expression operator: ["&&" "||" "??"])
 ] @branch
+
+; Comments (for cloc / sloc)
+(comment) @comment

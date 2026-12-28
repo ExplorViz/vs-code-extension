@@ -56,12 +56,12 @@ class ParserService:
             except OSError:
                 return metrics
 
-            metrics.update(compute_line_metrics(source_bytes, language))
-
             analyzer = self._factory.get_analyzer(language, file_path)
             if analyzer is not None:
                 tree = analyzer.parse(source_bytes)
-                metrics.update(analyzer.compute_initial_metrics(tree))
+                metrics.update(analyzer.compute_initial_metrics(tree, source_bytes))
+            else:
+                metrics.update(compute_line_metrics(source_bytes, language))
 
         with self._lock:
             existing = self._metrics_cache.get(file_path)

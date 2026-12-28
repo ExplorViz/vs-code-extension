@@ -18,3 +18,9 @@
   (switch_label "case")
   (binary_expression operator: ["&&" "||"])
 ] @branch
+
+; Comments (for cloc / sloc)
+[
+  (line_comment)
+  (block_comment)
+] @comment

@@ -13,6 +13,7 @@ class AnalyzerFactory:
         self._lock = threading.Lock()
         self._builders: dict[str, Callable[[], BaseLanguageAnalyzer]] = {
             "java": self._build_java,
+            "python": self._build_python,
             "typescript": self._build_typescript,
             "tsy": self._build_tsx,
         }
@@ -50,6 +51,12 @@ class AnalyzerFactory:
         from services.parsing.languages.java_analyzer import JavaAnalyzer
 
         return JavaAnalyzer()
+
+    @staticmethod
+    def _build_python() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.python_analyzer import PythonAnalyzer
+
+        return PythonAnalyzer()
 
     @staticmethod
     def _build_typescript() -> BaseLanguageAnalyzer:
