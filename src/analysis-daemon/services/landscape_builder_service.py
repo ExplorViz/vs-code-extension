@@ -1,13 +1,16 @@
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import pathspec
 from models.landscape.enums import Language, ModelType, TypeOfAnalysis
-from models.landscape.models import Building, City, District, FlatLandscape
+from models.landscape.models import Building, City, District, FlatLandscape, MetricValue
 
 from services.parsing import parser_service
+
+MetricTarget = tuple[str, Path, Language]
 
 DEFAULT_IGNORED_DIRS = frozenset(
     {
@@ -138,11 +141,12 @@ class LandscapeBuilderService:
             return ""
         return normalized
 
-    def build_from_workspace(
+    def build_structure_from_workspace(
         self,
         workspace_uri_or_path: str | Path,
         landscape_token: str = "workspace",
-    ) -> FlatLandscape:
+    ) -> tuple[FlatLandscape, list[MetricTarget]]:
+        """Phase 1: Build Flat Landscape structure without metric computation."""
         root_path = self.resolve_path(workspace_uri_or_path)
         if not root_path.is_dir():
             raise ValueError(f"Workspace path is not a valid directory: {root_path}")
@@ -154,7 +158,7 @@ class LandscapeBuilderService:
         buildings: dict[str, Building] = {}
         root_district_ids: list[str] = []
         root_building_ids: list[str] = []
-        files_to_measure: list[tuple[Building, Path, Language]] = []
+        metric_targets: list[MetricTarget] = []
 
         self._walk_directory(
             current_dir=root_path,
@@ -166,13 +170,10 @@ class LandscapeBuilderService:
             buildings=buildings,
             child_district_ids=root_district_ids,
             child_building_ids=root_building_ids,
-            files_to_measure=files_to_measure,
+            metric_targets=metric_targets,
         )
 
-        self._populate_metrics(files_to_measure)
-        parser_service.prune_missing(
-            {file_path for _, file_path, _ in files_to_measure}
-        )
+        parser_service.prune_missing({file_path for _, file_path, _ in metric_targets})
 
         city = City(
             id=city_id,
@@ -186,35 +187,97 @@ class LandscapeBuilderService:
             all_contained_building_ids=list(buildings.keys()),
         )
 
-        return FlatLandscape(
+        landscape = FlatLandscape(
             landscape_token=landscape_token,
             cities={city.id: city},
             districts=districts,
             buildings=buildings,
         )
+        return landscape, metric_targets
+
+    def build_from_workspace(
+        self,
+        workspace_uri_or_path: str | Path,
+        landscape_token: str = "workspace",
+    ) -> FlatLandscape:
+        landscape, metric_targets = self.build_structure_from_workspace(
+            workspace_uri_or_path,
+            landscape_token=landscape_token,
+        )
+        computed = self.compute_metrics_batch(metric_targets)
+        self.apply_computed_metrics(landscape, computed, overwrite_existing=True)
+        return landscape
 
     @staticmethod
-    def _populate_metrics(
-        files_to_measure: list[tuple[Building, Path, Language]],
-    ) -> None:
-        if not files_to_measure:
-            return
+    def compute_metrics_batch(
+        metric_targets: list[MetricTarget],
+        cancel_event: threading.Event | None = None,
+    ) -> dict[str, dict[str, MetricValue]]:
+        """Phase 2: Compute initial metrics into a dict without mutating the landscape."""
 
-        if len(files_to_measure) <= 16:
-            for building, file_path, language in files_to_measure:
-                building.metrics = parser_service.get_initial_metrics(
+        if not metric_targets:
+            return {}
+
+        computed: dict[str, dict[str, MetricValue]] = {}
+
+        if len(metric_targets) <= 16:
+            for building_id, file_path, language in metric_targets:
+                if cancel_event is not None and cancel_event.is_set():
+                    return {}
+                computed[building_id] = parser_service.get_initial_metrics(
                     file_path, language
                 )
-            return
+            return computed
 
         max_workers = min(8, os.cpu_count() or 4)
 
-        def _measure(item: tuple[Building, Path, Language]) -> None:
-            building, file_path, language = item
-            building.metrics = parser_service.get_initial_metrics(file_path, language)
+        def _measure(
+            item: MetricTarget,
+        ) -> tuple[str, dict[str, MetricValue]] | None:
+            if cancel_event is not None and cancel_event.is_set():
+                return None
+            building_id, file_path, language = item
+            return building_id, parser_service.get_initial_metrics(file_path, language)
 
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            list(executor.map(_measure, files_to_measure))
+        executor = ThreadPoolExecutor(max_workers=max_workers)
+        try:
+            futures = []
+            for item in metric_targets:
+                if cancel_event is not None and cancel_event.is_set():
+                    return {}
+                futures.append(executor.submit(_measure, item))
+
+            for future in futures:
+                if cancel_event is not None and cancel_event.is_set():
+                    return {}
+                result = future.result()
+                if result is not None:
+                    building_id, metrics = result
+                    computed[building_id] = metrics
+        finally:
+            executor.shutdown(wait=True, cancel_futures=True)
+
+        return computed
+
+    @staticmethod
+    def apply_computed_metrics(
+        landscape: FlatLandscape,
+        computed: dict[str, dict[str, MetricValue]],
+        *,
+        overwrite_existing: bool = False,
+    ) -> bool:
+        """Merge Phase 2 metrics under lightweight_lock without overwriting newer live-save metrics."""
+        updated_any = False
+        for building_id, metrics in computed.items():
+            building = landscape.buildings.get(building_id)
+            if building is None:
+                continue
+            if not overwrite_existing and building.metrics is not None:
+                continue
+            if building.metrics != metrics:
+                building.metrics = metrics
+                updated_any = True
+        return updated_any
 
     def apply_file_changes(
         self,
@@ -347,7 +410,7 @@ class LandscapeBuilderService:
         buildings: dict[str, Building],
         child_district_ids: list[str],
         child_building_ids: list[str],
-        files_to_measure: list[tuple[Building, Path, Language]],
+        metric_targets: list[MetricTarget],
     ) -> None:
         entries = sorted(current_dir.iterdir(), key=lambda p: p.name.lower())
 
@@ -381,7 +444,7 @@ class LandscapeBuilderService:
                     buildings=buildings,
                     child_district_ids=sub_district_ids,
                     child_building_ids=sub_building_ids,
-                    files_to_measure=files_to_measure,
+                    metric_targets=metric_targets,
                 )
 
                 district = District(
@@ -413,7 +476,7 @@ class LandscapeBuilderService:
                 )
                 buildings[building.id] = building
                 child_building_ids.append(building.id)
-                files_to_measure.append((building, entry, language))
+                metric_targets.append((building.id, entry, language))
 
     def _ensure_parent_districts(
         self,

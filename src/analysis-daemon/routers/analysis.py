@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import traceback
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from models.analysis_config import (
     LightweightAnalysisRequest,
     LightweightFsEventsRequest,
 )
+from models.landscape.models import FlatLandscape
 from services.code_analyzer_client import (
     poll_analysis_until_done,
     send_bundle_to_code_analyzer,
@@ -27,16 +29,20 @@ from services.git_service import (
 from services.landscape_builder_service import (
     DEFAULT_IGNORED_DIRS,
     LandscapeBuilderService,
+    MetricTarget,
 )
 from services.parsing import parser_service
 
 from routers.socket import (
     broadcast_lightweight_update,
+    clear_metrics_enrichment_task_if_current,
     connection_manager,
     debug_print_landscape,
     get_active_lightweight_workspace,
     get_lightweight_landscape,
+    get_lightweight_session_generation,
     lightweight_lock,
+    register_metrics_enrichment_task,
     set_lightweight_landscape,
     stop_lightweight_session,
 )
@@ -47,6 +53,9 @@ router = APIRouter()
 # TODO: move to some config file later
 POLL_INTERVAL_SECONDS = float(os.getenv("EXPLORVIZ_STATUS_POLL_INTERVAL", "1.0"))
 FULL_REBUILD_THRESHOLD = 50
+ASYNC_METRICS_FILE_THRESHOLD = int(
+    os.getenv("EXPLORVIZ_ASYNC_METRICS_THRESHOLD", "1000")
+)
 
 
 async def _prepare_bundle_target(
@@ -213,6 +222,103 @@ async def start_full_analysis(
     return {"status": "accepted"}
 
 
+async def _run_background_metrics_enrichment(
+    generation: int,
+    workspace_root: Path,
+    metric_targets: list[MetricTarget],
+    cancel_event: threading.Event,
+) -> None:
+    try:
+        computed = await asyncio.to_thread(
+            LandscapeBuilderService.compute_metrics_batch,
+            metric_targets,
+            cancel_event,
+        )
+        if cancel_event.is_set() or not computed:
+            return
+
+        async with lightweight_lock:
+            if (
+                cancel_event.is_set()
+                or get_lightweight_session_generation() != generation
+                or get_active_lightweight_workspace() != workspace_root
+            ):
+                return
+
+            current = get_lightweight_landscape()
+            if current is None:
+                return
+
+            updated_any = LandscapeBuilderService.apply_computed_metrics(
+                current,
+                computed,
+                overwrite_existing=False,
+            )
+            if not updated_any:
+                return
+
+            set_lightweight_landscape(current)
+            await broadcast_lightweight_update(current)
+    except asyncio.CancelledError:
+        cancel_event.set()
+        raise
+    except Exception as exc:
+        print(
+            f"[Analysis Daemon] Background metrics enrichment failed ({type(exc).__name__}): {exc!r}",
+            file=sys.stderr,
+        )
+        traceback.print_exc(file=sys.stderr)
+    finally:
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            clear_metrics_enrichment_task_if_current(current_task)
+
+
+async def _build_and_activate_landscape(
+    service: LandscapeBuilderService,
+    workspace_root: Path,
+) -> FlatLandscape:
+    """Must be called while holding lightweight_lock."""
+    landscape, metric_targets = await asyncio.to_thread(
+        service.build_structure_from_workspace,
+        workspace_root,
+    )
+
+    if len(metric_targets) <= ASYNC_METRICS_FILE_THRESHOLD:
+        computed = await asyncio.to_thread(
+            LandscapeBuilderService.compute_metrics_batch,
+            metric_targets,
+        )
+        LandscapeBuilderService.apply_computed_metrics(
+            landscape,
+            computed,
+            overwrite_existing=True,
+        )
+        set_lightweight_landscape(
+            landscape,
+            workspace_root=workspace_root,
+            new_generation=True,
+        )
+        return landscape
+
+    generation = set_lightweight_landscape(
+        landscape,
+        workspace_root=workspace_root,
+        new_generation=True,
+    )
+    cancel_event = threading.Event()
+    task = asyncio.create_task(
+        _run_background_metrics_enrichment(
+            generation=generation,
+            workspace_root=workspace_root,
+            metric_targets=metric_targets,
+            cancel_event=cancel_event,
+        )
+    )
+    register_metrics_enrichment_task(task, cancel_event)
+    return landscape
+
+
 @router.post("/start-lightweight-analysis")
 async def start_lightweight_analysis(request: LightweightAnalysisRequest):
     try:
@@ -223,11 +329,7 @@ async def start_lightweight_analysis(request: LightweightAnalysisRequest):
             if active_root is not None and active_root != workspace_root:
                 parser_service.clear()
 
-            landscape = await asyncio.to_thread(
-                service.build_from_workspace,
-                workspace_root,
-            )
-            set_lightweight_landscape(landscape, workspace_root=workspace_root)
+            await _build_and_activate_landscape(service, workspace_root)
         return {"status": "ready"}
     except Exception as exc:
         print(
@@ -263,23 +365,19 @@ async def lightweight_fs_events(request: LightweightFsEventsRequest):
             request.modified,
         ):
             print("[LW DEBUG]   -> FULL REBUILD")
-            updated = await asyncio.to_thread(
-                service.build_from_workspace,
-                workspace_root,
-            )
-            changed = True
-        else:
-            print("[LW DEBUG]   -> FAST PATCH")
-            updated, changed = await asyncio.to_thread(
-                service.apply_file_changes,
-                current,
-                workspace_root,
-                request.created,
-                request.deleted,
-                request.modified,
-            )
+            updated = await _build_and_activate_landscape(service, workspace_root)
+            await broadcast_lightweight_update(updated)
+            return {"status": "updated"}
 
-        print(f"[LW DEBUG]   -> changed={changed}")
+        updated, changed = await asyncio.to_thread(
+            service.apply_file_changes,
+            current,
+            workspace_root,
+            request.created,
+            request.deleted,
+            request.modified,
+        )
+
         if not changed:
             return {"status": "unchanged"}
 

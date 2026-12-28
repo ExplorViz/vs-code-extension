@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -71,6 +72,10 @@ _active_lightweight_workspace: Path | None = None
 DISCONNECT_GRACE_SECONDS = 3.0
 _disconnect_grace_task: asyncio.Task[None] | None = None
 
+_lightweight_session_generation = 0
+_metrics_enrichment_task: asyncio.Task[None] | None = None
+_metrics_cancel_event: threading.Event | None = None
+
 
 def _cancel_disconnect_grace_task() -> None:
     global _disconnect_grace_task
@@ -79,11 +84,43 @@ def _cancel_disconnect_grace_task() -> None:
     _disconnect_grace_task = None
 
 
+def cancel_metrics_enrichment() -> None:
+    global _metrics_enrichment_task, _metrics_cancel_event
+    if _metrics_cancel_event is not None:
+        _metrics_cancel_event.set()
+    if _metrics_enrichment_task is not None and not _metrics_enrichment_task.done():
+        _metrics_enrichment_task.cancel()
+    _metrics_enrichment_task = None
+    _metrics_cancel_event = None
+
+
+def register_metrics_enrichment_task(
+    task: asyncio.Task[None],
+    cancel_event: threading.Event,
+) -> None:
+    global _metrics_enrichment_task, _metrics_cancel_event
+    cancel_metrics_enrichment()
+    _metrics_enrichment_task = task
+    _metrics_cancel_event = cancel_event
+
+
+def clear_metrics_enrichment_task_if_current(task: asyncio.Task[None]) -> None:
+    global _metrics_enrichment_task, _metrics_cancel_event
+    if _metrics_enrichment_task is task:
+        _metrics_enrichment_task = None
+        _metrics_cancel_event = None
+
+
+def get_lightweight_session_generation() -> int:
+    return _lightweight_session_generation
+
+
 async def _end_session_after_grace() -> None:
     global \
         _latest_lightweight_landscape, \
         _active_lightweight_workspace, \
-        _disconnect_grace_task
+        _disconnect_grace_task, \
+        _lightweight_session_generation
     try:
         await asyncio.sleep(DISCONNECT_GRACE_SECONDS)
 
@@ -93,6 +130,8 @@ async def _end_session_after_grace() -> None:
             if _latest_lightweight_landscape is None:
                 return
 
+            cancel_metrics_enrichment()
+            _lightweight_session_generation += 1
             _latest_lightweight_landscape = None
             _active_lightweight_workspace = None
             parser_service.clear()
@@ -110,12 +149,21 @@ async def _end_session_after_grace() -> None:
 def set_lightweight_landscape(
     landscape: FlatLandscape,
     workspace_root: Path | None = None,
-) -> None:
-    global _latest_lightweight_landscape, _active_lightweight_workspace
+    *,
+    new_generation: bool = False,
+) -> int:
+    global \
+        _latest_lightweight_landscape, \
+        _active_lightweight_workspace, \
+        _lightweight_session_generation
     _cancel_disconnect_grace_task()
+    if new_generation:
+        cancel_metrics_enrichment()
+        _lightweight_session_generation += 1
     _latest_lightweight_landscape = landscape
     if workspace_root is not None:
         _active_lightweight_workspace = workspace_root
+    return _lightweight_session_generation
 
 
 def get_lightweight_landscape() -> FlatLandscape | None:
@@ -145,8 +193,13 @@ async def broadcast_lightweight_update(landscape: FlatLandscape) -> None:
 
 
 async def stop_lightweight_session() -> None:
-    global _latest_lightweight_landscape, _active_lightweight_workspace
+    global \
+        _latest_lightweight_landscape, \
+        _active_lightweight_workspace, \
+        _lightweight_session_generation
     _cancel_disconnect_grace_task()
+    cancel_metrics_enrichment()
+    _lightweight_session_generation += 1
     _latest_lightweight_landscape = None
     _active_lightweight_workspace = None
     parser_service.clear()
