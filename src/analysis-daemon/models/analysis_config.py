@@ -54,3 +54,4 @@ class LightweightFsEventsRequest(BaseModel):
     workspaceUri: str
     created: list[str] = []
     deleted: list[str] = []
+    modified: list[str] = []

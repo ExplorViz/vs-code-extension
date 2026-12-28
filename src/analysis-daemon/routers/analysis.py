@@ -28,6 +28,7 @@ from services.landscape_builder_service import (
     DEFAULT_IGNORED_DIRS,
     LandscapeBuilderService,
 )
+from services.parsing import parser_service
 
 from routers.socket import (
     broadcast_lightweight_update,
@@ -168,9 +169,14 @@ def _needs_full_rebuild(
     landscape,
     created: list[str],
     deleted: list[str],
+    modified: list[str],
 ) -> bool:
-    if len(created) + len(deleted) > FULL_REBUILD_THRESHOLD:
+    if len(created) + len(deleted) + len(modified) > FULL_REBUILD_THRESHOLD:
         return True
+
+    for raw_rel in modified:
+        if service.normalize_rel_path(raw_rel) == ".gitignore":
+            return True
 
     for raw_rel in deleted:
         rel_posix = service.normalize_rel_path(raw_rel)
@@ -213,9 +219,13 @@ async def start_lightweight_analysis(request: LightweightAnalysisRequest):
         service = LandscapeBuilderService()
         workspace_root = service.resolve_path(request.workspaceUri)
         async with lightweight_lock:
+            active_root = get_active_lightweight_workspace()
+            if active_root is not None and active_root != workspace_root:
+                parser_service.clear()
+
             landscape = await asyncio.to_thread(
                 service.build_from_workspace,
-                request.workspaceUri,
+                workspace_root,
             )
             set_lightweight_landscape(landscape, workspace_root=workspace_root)
         return {"status": "ready"}
@@ -245,7 +255,12 @@ async def lightweight_fs_events(request: LightweightFsEventsRequest):
             return {"status": "ignored"}
 
         if _needs_full_rebuild(
-            service, workspace_root, current, request.created, request.deleted
+            service,
+            workspace_root,
+            current,
+            request.created,
+            request.deleted,
+            request.modified,
         ):
             print("[LW DEBUG]   -> FULL REBUILD")
             updated = await asyncio.to_thread(
@@ -261,6 +276,7 @@ async def lightweight_fs_events(request: LightweightFsEventsRequest):
                 workspace_root,
                 request.created,
                 request.deleted,
+                request.modified,
             )
 
         print(f"[LW DEBUG]   -> changed={changed}")

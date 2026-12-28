@@ -30,27 +30,11 @@ BACKTICK_LANGUAGES = frozenset(
 )
 
 
-def collect_building_metrics(
-    file_path: Path,
+def compute_line_metrics(
+    source_bytes: bytes,
     language: Language,
 ) -> dict[str, MetricValue]:
-    try:
-        size_bytes = file_path.stat().st_size
-    except OSError:
-        return {}
-
-    metrics: dict[str, MetricValue] = {
-        "size": MetricValue(current=size_bytes),
-    }
-
-    if language == Language.LANGUAGE_UNSPECIFIED or size_bytes > MAX_METRIC_FILE_BYTES:
-        return metrics
-
-    try:
-        content = file_path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return metrics
-
+    content = source_bytes.decode("utf-8", errors="ignore")
     lines = content.splitlines()
     line_count = len(lines)
 
@@ -62,10 +46,11 @@ def collect_building_metrics(
         sloc = sum(1 for line in lines if line.strip())
         cloc = 0
 
-    metrics["lineCount"] = MetricValue(current=line_count)
-    metrics["sloc"] = MetricValue(current=sloc)
-    metrics["cloc"] = MetricValue(current=cloc)
-    return metrics
+    return {
+        "lineCount": MetricValue(current=line_count),
+        "sloc": MetricValue(current=sloc),
+        "cloc": MetricValue(current=cloc),
+    }
 
 
 def _count_c_style_lines(lines: list[str], language: Language) -> tuple[int, int]:
@@ -80,6 +65,9 @@ def _count_c_style_lines(lines: list[str], language: Language) -> tuple[int, int
     single_line_quotes = {'"'} if language == Language.RUST else {'"', "'"}
 
     for line in lines:
+        if not line.strip():
+            continue
+
         has_code = False
         has_comment = False
         i = 0
@@ -159,6 +147,9 @@ def _count_python_lines(lines: list[str]) -> tuple[int, int]:
     multiline_is_comment = False
 
     for line in lines:
+        if not line.strip():
+            continue
+
         has_code = False
         has_comment = False
         i = 0

@@ -230,6 +230,7 @@ export class DaemonClient implements vscode.Disposable {
             workspaceUri,
             created: batch.created,
             deleted: batch.deleted,
+            modified: batch.modified,
         });
 
         const req = http.request(

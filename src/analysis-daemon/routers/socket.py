@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from models.landscape.models import FlatLandscape
+from services.parsing import parser_service
 
 router = APIRouter()
 
@@ -94,6 +95,7 @@ async def _end_session_after_grace() -> None:
 
             _latest_lightweight_landscape = None
             _active_lightweight_workspace = None
+            parser_service.clear()
 
             await connection_manager.broadcast(
                 json.dumps({"event": "lightweight_session_ended"})
@@ -147,6 +149,7 @@ async def stop_lightweight_session() -> None:
     _cancel_disconnect_grace_task()
     _latest_lightweight_landscape = None
     _active_lightweight_workspace = None
+    parser_service.clear()
 
     notification = json.dumps(
         {

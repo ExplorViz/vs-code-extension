@@ -1,3 +1,5 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -5,7 +7,7 @@ import pathspec
 from models.landscape.enums import Language, ModelType, TypeOfAnalysis
 from models.landscape.models import Building, City, District, FlatLandscape
 
-from services.metrics_service import collect_building_metrics
+from services.parsing import parser_service
 
 DEFAULT_IGNORED_DIRS = frozenset(
     {
@@ -16,7 +18,6 @@ DEFAULT_IGNORED_DIRS = frozenset(
         "__pycache__",
         ".venv",
         "venv",
-        "__pycache__",
         ".pytest_cache",
         ".mypy_cache",
         ".idea",
@@ -153,6 +154,7 @@ class LandscapeBuilderService:
         buildings: dict[str, Building] = {}
         root_district_ids: list[str] = []
         root_building_ids: list[str] = []
+        files_to_measure: list[tuple[Building, Path, Language]] = []
 
         self._walk_directory(
             current_dir=root_path,
@@ -164,6 +166,12 @@ class LandscapeBuilderService:
             buildings=buildings,
             child_district_ids=root_district_ids,
             child_building_ids=root_building_ids,
+            files_to_measure=files_to_measure,
+        )
+
+        self._populate_metrics(files_to_measure)
+        parser_service.prune_missing(
+            {file_path for _, file_path, _ in files_to_measure}
         )
 
         city = City(
@@ -185,12 +193,36 @@ class LandscapeBuilderService:
             buildings=buildings,
         )
 
+    @staticmethod
+    def _populate_metrics(
+        files_to_measure: list[tuple[Building, Path, Language]],
+    ) -> None:
+        if not files_to_measure:
+            return
+
+        if len(files_to_measure) <= 16:
+            for building, file_path, language in files_to_measure:
+                building.metrics = parser_service.get_initial_metrics(
+                    file_path, language
+                )
+            return
+
+        max_workers = min(8, os.cpu_count() or 4)
+
+        def _measure(item: tuple[Building, Path, Language]) -> None:
+            building, file_path, language = item
+            building.metrics = parser_service.get_initial_metrics(file_path, language)
+
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            list(executor.map(_measure, files_to_measure))
+
     def apply_file_changes(
         self,
         landscape: FlatLandscape,
         workspace_root: Path,
         created: list[str],
         deleted: list[str],
+        modified: list[str] | None = None,
     ) -> tuple[FlatLandscape, bool]:
         if not landscape.cities:
             return landscape, False
@@ -205,6 +237,8 @@ class LandscapeBuilderService:
             rel_posix = self.normalize_rel_path(raw_rel)
             if not rel_posix:
                 continue
+
+            parser_service.invalidate(workspace_root.joinpath(*rel_posix.split("/")))
 
             building_id = self.building_id(rel_posix)
             building = landscape.buildings.pop(building_id, None)
@@ -262,7 +296,7 @@ class LandscapeBuilderService:
                 parent_city_id=city_id,
                 parent_district_id=parent_district_id,
                 language=language,
-                metrics=collect_building_metrics(file_path, language),
+                metrics=parser_service.get_initial_metrics(file_path, language),
             )
             landscape.buildings[building_id] = building
 
@@ -273,6 +307,32 @@ class LandscapeBuilderService:
 
             city.all_contained_building_ids.append(building_id)
             changed = True
+
+        for raw_rel in modified or ():
+            rel_posix = self.normalize_rel_path(raw_rel)
+            if not rel_posix:
+                continue
+
+            building_id = self.building_id(rel_posix)
+            building = landscape.buildings.get(building_id)
+            if building is None:
+                continue
+
+            file_path = workspace_root.joinpath(*rel_posix.split("/"))
+            if (
+                not file_path.exists()
+                or file_path.is_symlink()
+                or not file_path.is_file()
+            ):
+                continue
+
+            new_language = self._detect_language(file_path)
+            new_metrics = parser_service.get_initial_metrics(file_path, new_language)
+
+            if new_language != building.language or new_metrics != building.metrics:
+                building.language = new_language
+                building.metrics = new_metrics
+                changed = True
 
         return landscape, changed
 
@@ -287,6 +347,7 @@ class LandscapeBuilderService:
         buildings: dict[str, Building],
         child_district_ids: list[str],
         child_building_ids: list[str],
+        files_to_measure: list[tuple[Building, Path, Language]],
     ) -> None:
         entries = sorted(current_dir.iterdir(), key=lambda p: p.name.lower())
 
@@ -320,6 +381,7 @@ class LandscapeBuilderService:
                     buildings=buildings,
                     child_district_ids=sub_district_ids,
                     child_building_ids=sub_building_ids,
+                    files_to_measure=files_to_measure,
                 )
 
                 district = District(
@@ -348,10 +410,10 @@ class LandscapeBuilderService:
                     parent_city_id=city_id,
                     parent_district_id=parent_district_id,
                     language=language,
-                    metrics=collect_building_metrics(entry, language),
                 )
                 buildings[building.id] = building
                 child_building_ids.append(building.id)
+                files_to_measure.append((building, entry, language))
 
     def _ensure_parent_districts(
         self,
