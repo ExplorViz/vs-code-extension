@@ -271,6 +271,79 @@ async def lightweight_websocket(websocket: WebSocket):
                 await lightweight_connection_manager.send_personal_message(
                     json.dumps(response), websocket
                 )
+            elif method == "landscape/getFileDetailedData":
+                params = msg.get("params") or {}
+                building_id = params.get("buildingId")
+                if not isinstance(building_id, str) or not building_id:
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": msg_id,
+                                "error": {
+                                    "code": -32602,
+                                    "message": "Missing or invalid buildingId",
+                                },
+                            }
+                        )
+                    )
+                    continue
+
+                async with lightweight_lock:
+                    landscape = _latest_lightweight_landscape
+                    workspace_root = _active_lightweight_workspace
+                    building = (
+                        landscape.buildings.get(building_id) if landscape else None
+                    )
+
+                if workspace_root is None or building is None:
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": msg_id,
+                                "error": {
+                                    "code": -32004,
+                                    "message": f"Building not found: {building_id}",
+                                },
+                            }
+                        )
+                    )
+                    continue
+
+                root_resolved = workspace_root.resolve()
+                file_path = workspace_root.joinpath(*building.fqn.split("/")).resolve()
+                if not file_path.is_relative_to(root_resolved):
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": msg_id,
+                                "error": {
+                                    "code": -32602,
+                                    "message": "Invalid building path",
+                                },
+                            }
+                        )
+                    )
+                    continue
+
+                detailed = await asyncio.to_thread(
+                    parser_service.get_file_detailed_data,
+                    file_path,
+                    building.language,
+                )
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": msg_id,
+                            "result": detailed.model_dump(
+                                by_alias=True, exclude_none=True
+                            ),
+                        }
+                    )
+                )
             else:
                 await lightweight_connection_manager.send_personal_message(
                     json.dumps(

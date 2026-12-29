@@ -25,5 +25,8 @@
 
 (switch_section "case" @branch)
 
-; Comments 
-(comment) @comment
+; Comments
+[
+  (comment)
+  (documentation_comment)
+] @comment

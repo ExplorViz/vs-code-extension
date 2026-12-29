@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from models.landscape.enums import Language
+from models.landscape.file_detailed_data import FileDetailedDto
 from models.landscape.models import MetricValue
 
 from services.metrics_service import MAX_METRIC_FILE_BYTES, compute_line_metrics
@@ -14,7 +15,7 @@ class CachedFileMetrics:
     mtime_ns: int
     size: int
     initial_metrics: dict[str, MetricValue] | None = None
-    detailed_metrics: dict[str, MetricValue] | None = None
+    file_detailed_data: FileDetailedDto | None = None
 
 
 class ParserService:
@@ -76,45 +77,70 @@ class ParserService:
                     mtime_ns=mtime_ns,
                     size=size,
                     initial_metrics=metrics,
-                    detailed_metrics=None,
+                    file_detailed_data=None,
                 )
 
         return dict(metrics)
 
-    def get_detailed_metrics(
+    @staticmethod
+    def _empty_file_detailed_data(
+        file_path: Path,
+        language: Language,
+        initial_metrics: dict[str, MetricValue] | None = None,
+    ) -> FileDetailedDto:
+        return FileDetailedDto(
+            name=file_path.name,
+            language=language.value,
+            metrics={k: v.current for k, v in (initial_metrics or {}).items()},
+        )
+
+    def get_file_detailed_data(
         self,
         file_path: Path,
         language: Language,
-    ) -> dict[str, MetricValue]:
+    ) -> FileDetailedDto:
         analyzer = self._factory.get_analyzer(language, file_path)
         if analyzer is None:
-            return {}
+            with self._lock:
+                entry = self._metrics_cache.get(file_path)
+                cached_initial = entry.initial_metrics if entry else None
+            return self._empty_file_detailed_data(file_path, language, cached_initial)
 
         try:
             st = file_path.stat()
         except OSError:
-            return {}
+            return self._empty_file_detailed_data(file_path, language)
 
         mtime_ns, size = st.st_mtime_ns, st.st_size
-        if size > MAX_METRIC_FILE_BYTES:
-            return {}
+        cached_initial: dict[str, MetricValue] | None = None
 
         with self._lock:
             entry = self._metrics_cache.get(file_path)
             if entry is not None:
                 if entry.mtime_ns == mtime_ns and entry.size == size:
-                    if entry.detailed_metrics is not None:
-                        return dict(entry.detailed_metrics)
+                    if entry.file_detailed_data is not None:
+                        return entry.file_detailed_data
+                    cached_initial = entry.initial_metrics
                 else:
                     del self._metrics_cache[file_path]
+
+        if size > MAX_METRIC_FILE_BYTES:
+            return self._empty_file_detailed_data(file_path, language, cached_initial)
 
         try:
             source_bytes = file_path.read_bytes()
         except OSError:
-            return {}
+            return self._empty_file_detailed_data(file_path, language, cached_initial)
 
         tree = analyzer.parse(source_bytes)
-        detailed = analyzer.compute_detailed_metrics(tree, source_bytes)
+        detailed = analyzer.compute_file_detailed_data(tree, source_bytes)
+
+        if not detailed.name:
+            detailed.name = file_path.name
+        if not detailed.language:
+            detailed.language = language.value
+        if not detailed.metrics and cached_initial:
+            detailed.metrics = {k: v.current for k, v in cached_initial.items()}
 
         with self._lock:
             existing = self._metrics_cache.get(file_path)
@@ -123,16 +149,16 @@ class ParserService:
                 and existing.mtime_ns == mtime_ns
                 and existing.size == size
             ):
-                existing.detailed_metrics = detailed
+                existing.file_detailed_data = detailed
             else:
                 self._metrics_cache[file_path] = CachedFileMetrics(
                     mtime_ns=mtime_ns,
                     size=size,
                     initial_metrics=None,
-                    detailed_metrics=detailed,
+                    file_detailed_data=detailed,
                 )
 
-        return dict(detailed)
+        return detailed
 
     def invalidate(self, file_path: Path) -> None:
         with self._lock:

@@ -2,6 +2,7 @@ import threading
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+from models.landscape.file_detailed_data import FileDetailedDto
 from models.landscape.models import MetricValue
 from tree_sitter import Language as TsLanguage
 from tree_sitter import Node, Parser, Query, QueryCursor, Tree
@@ -134,10 +135,28 @@ class BaseLanguageAnalyzer(ABC):
             "cloc": MetricValue(current=cloc),
         }
 
-    def compute_detailed_metrics(
+    def compute_file_detailed_data(
         self,
         tree: Tree,
         source_bytes: bytes,
-    ) -> dict[str, MetricValue]:
-        """Override in subclasses for on-demand popup metrics (imports, classes, etc.)."""
-        return {}
+    ) -> FileDetailedDto:
+        """Override in subclasses to extract imports, top-level functions, and classes."""
+        return FileDetailedDto()
+
+    @staticmethod
+    def _node_text(node: Node | None, source_bytes: bytes) -> str:
+        if node is None:
+            return ""
+        return (
+            source_bytes[node.start_byte : node.end_byte]
+            .decode("utf-8", errors="replace")
+            .strip()
+        )
+
+    def _capture_detailed_nodes(self, tree: Tree, capture_name: str) -> list[Node]:
+        if self._detailed_query is None:
+            return []
+        captures = QueryCursor(self._detailed_query).captures(tree.root_node)
+        nodes = list(captures.get(capture_name, ()))
+        nodes.sort(key=lambda n: n.start_byte)
+        return nodes
