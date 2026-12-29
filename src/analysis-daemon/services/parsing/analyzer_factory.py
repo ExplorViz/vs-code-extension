@@ -12,10 +12,19 @@ class AnalyzerFactory:
         self._instances: dict[str, BaseLanguageAnalyzer | None] = {}
         self._lock = threading.Lock()
         self._builders: dict[str, Callable[[], BaseLanguageAnalyzer]] = {
+            "c": self._build_c,
+            "cpp": self._build_cpp,
+            "csharp": self._build_csharp,
+            "go": self._build_go,
             "java": self._build_java,
+            "javascript": self._build_javascript,
+            "kotlin": self._build_kotlin,
+            "php": self._build_php,
             "python": self._build_python,
+            "rust": self._build_rust,
+            "swift": self._build_swift,
             "typescript": self._build_typescript,
-            "tsy": self._build_tsx,
+            "tsx": self._build_tsx,
         }
 
     def get_analyzer(
@@ -47,16 +56,70 @@ class AnalyzerFactory:
         return language.value.lower()
 
     @staticmethod
+    def _build_c() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.c_analyzer import CAnalyzer
+
+        return CAnalyzer()
+
+    @staticmethod
+    def _build_cpp() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.cpp_analyzer import CppAnalyzer
+
+        return CppAnalyzer()
+
+    @staticmethod
+    def _build_csharp() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.csharp_analyzer import CSharpAnalyzer
+
+        return CSharpAnalyzer()
+
+    @staticmethod
+    def _build_go() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.go_analyzer import GoAnalyzer
+
+        return GoAnalyzer()
+
+    @staticmethod
     def _build_java() -> BaseLanguageAnalyzer:
         from services.parsing.languages.java_analyzer import JavaAnalyzer
 
         return JavaAnalyzer()
 
     @staticmethod
+    def _build_javascript() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.javascript_analyzer import JavaScriptAnalyzer
+
+        return JavaScriptAnalyzer()
+
+    @staticmethod
+    def _build_kotlin() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.kotlin_analyzer import KotlinAnalyzer
+
+        return KotlinAnalyzer()
+
+    @staticmethod
+    def _build_php() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.php_analyzer import PhpAnalyzer
+
+        return PhpAnalyzer()
+
+    @staticmethod
     def _build_python() -> BaseLanguageAnalyzer:
         from services.parsing.languages.python_analyzer import PythonAnalyzer
 
         return PythonAnalyzer()
+
+    @staticmethod
+    def _build_rust() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.rust_analyzer import RustAnalyzer
+
+        return RustAnalyzer()
+
+    @staticmethod
+    def _build_swift() -> BaseLanguageAnalyzer:
+        from services.parsing.languages.swift_analyzer import SwiftAnalyzer
+
+        return SwiftAnalyzer()
 
     @staticmethod
     def _build_typescript() -> BaseLanguageAnalyzer:

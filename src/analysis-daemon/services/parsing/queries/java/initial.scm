@@ -19,7 +19,7 @@
   (binary_expression operator: ["&&" "||"])
 ] @branch
 
-; Comments (for cloc / sloc)
+; Comments
 [
   (line_comment)
   (block_comment)
