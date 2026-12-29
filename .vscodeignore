@@ -11,3 +11,9 @@ vsc-extension-quickstart.md
 **/.eslintrc.json
 **/*.map
 **/*.ts
+
+src/analysis-daemon/tests/**
+src/analysis-daemon/pytest.ini
+src/analysis-daemon/requirements-dev.txt
+src/analysis-daemon/**/__pycache__/**
+src/analysis-daemon/.pytest_cache/**

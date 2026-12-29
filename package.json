@@ -153,7 +153,8 @@
     "pretest": "npm run compile-tests && npm run compile && npm run lint",
     "lint": "eslint src --ext ts",
     "test": "node ./out/test/runTest.js",
-    "build:code-analyzer": "node scripts/build-code-analyzer.js"
+    "build:code-analyzer": "node scripts/build-code-analyzer.js",
+    "test:analysis-daemon": "pytest -c src/analysis-daemon/pytest.ini"
   },
   "devDependencies": {
     "@types/express": "^4.17.17",
